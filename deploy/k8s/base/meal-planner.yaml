@@ -1,0 +1,66 @@
+# The service. It has no page yet, only a health endpoint for the kubelet.
+#
+# Secret meal-planner-app (deploy/k8s/secrets.example.yaml):
+#   MEALS_DATABASE_URL, MEALS_MASTER_KEYS
+#
+# The image: an overlay or deploy script puts a release in place of :latest.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: meal-planner
+  namespace: meal-planner
+spec:
+  replicas: 1 # one scheduler
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: meal-planner }
+  template:
+    metadata:
+      labels: { app: meal-planner }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        # The schema first, then the scheduler.
+        - name: migrate
+          image: ghcr.io/shane-lockhoof07/meal-planner:latest
+          args: ["migrate"]
+          envFrom:
+            - secretRef: { name: meal-planner-app }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { memory: 16Mi, cpu: 10m }
+            limits: { memory: 128Mi, cpu: 500m }
+      containers:
+        - name: meal-planner
+          image: ghcr.io/shane-lockhoof07/meal-planner:latest
+          args: ["serve"]
+          ports:
+            - { name: health, containerPort: 8080 }
+          envFrom:
+            - secretRef: { name: meal-planner-app }
+          env:
+            - { name: MEALS_VIKUNJA_URL, value: "http://vikunja.vikunja.svc.cluster.local:3456" }
+            - { name: TZ, value: America/Denver }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          readinessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests: { memory: 24Mi, cpu: 10m }
+            limits: { memory: 256Mi, cpu: "1" }

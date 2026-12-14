@@ -1,0 +1,42 @@
+# meal-planner and its Postgres on one machine. Vikunja is not included.
+#
+#   cp .env.example .env            # fill it in
+#   docker compose up -d --build
+#   docker compose exec meal-planner /meal-planner vikunja-token
+name: meal-planner
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    restart: unless-stopped
+    command: ["-c", "shared_buffers=32MB", "-c", "max_connections=20", "-c", "password_encryption=scram-sha-256"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/k8s/base/10-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      # Over TCP: the first start's setup server listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "meals", "-d", "meals"]
+      interval: 5s
+      retries: 20
+
+  meal-planner:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MEALS_DATABASE_URL: postgres://meals:${APP_DB_PASSWORD}@postgres:5432/meals?sslmode=disable
+      MEALS_MASTER_KEYS: ${MEALS_MASTER_KEYS:?set MEALS_MASTER_KEYS in .env}
+      MEALS_VIKUNJA_URL: ${MEALS_VIKUNJA_URL:?set MEALS_VIKUNJA_URL in .env}
+      MEALS_VIKUNJA_LINK: ${MEALS_VIKUNJA_LINK:-}
+      TZ: ${TZ:-UTC}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:

@@ -1,0 +1,6 @@
+/meal-planner
+/meal-planner.exe
+*.test
+*.out
+.env
+secrets.yaml
