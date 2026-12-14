@@ -1,0 +1,603 @@
+// Package web is the planner's page: the week, swapping meals, the grocery
+// list, requests and settings, plus a read-only JSON summary for other
+// systems such as Home Assistant.
+//
+// Sign-in is a password per person (argon2id), set with `meal-planner
+// password`; the session is a random token in a __Host- cookie (Secure,
+// HttpOnly, SameSite=Strict), stored only as its SHA-256. So signing in needs
+// HTTPS. Every form carries the session's CSRF token, and a POST from another
+// origin is refused. The summary takes a bearer token instead and can't
+// change anything.
+package web
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"meal-planner/internal/plan"
+	"meal-planner/internal/planner"
+	"meal-planner/internal/schedule"
+	"meal-planner/internal/store"
+)
+
+//go:embed static/favicon.svg
+var faviconSVG []byte
+
+//go:embed static/apple-touch-icon.png
+var touchIconPNG []byte
+
+const (
+	CookieName = "__Host-meals"
+	// A session ends 60 days after sign-in, or after 21 days unused.
+	sessionLife = 60 * 24 * time.Hour
+	sessionIdle = 21 * 24 * time.Hour
+
+	maxForm     = 64 << 10
+	maxRequest  = 200 // characters
+	modelWait   = 4 * time.Minute
+	weeksAround = 8
+	dateOnly    = "2006-01-02"
+)
+
+type Handler struct {
+	Store      *store.Store
+	Planner    *planner.Planner
+	Log        *slog.Logger
+	Version    string
+	MealieLink string          // Mealie as a browser reaches it; "" = no links
+	Base       context.Context // ends with the service; drafts run under it
+	Now        func() time.Time
+
+	PerPerson, Global *Limiter // sign-in attempts
+
+	mu       sync.Mutex
+	drafting map[string]bool
+	failed   map[string]bool
+	wg       sync.WaitGroup
+}
+
+func New(st *store.Store, p *planner.Planner, log *slog.Logger) *Handler {
+	return &Handler{Store: st, Planner: p, Log: log, Base: context.Background(), Now: time.Now,
+		PerPerson: NewLimiter(5, time.Minute), Global: NewLimiter(20, 15*time.Second),
+		drafting: map[string]bool{}, failed: map[string]bool{}}
+}
+
+// Wait returns once no draft started from the page is running.
+func (h *Handler) Wait() { h.wg.Wait() }
+
+func (h *Handler) Register(m *http.ServeMux) {
+	m.HandleFunc("GET /app.css", asset("text/css; charset=utf-8", []byte(css)))
+	// No sign-in: iOS may fetch the home screen icon without the cookie.
+	m.HandleFunc("GET /favicon.svg", asset("image/svg+xml", faviconSVG))
+	m.HandleFunc("GET /apple-touch-icon.png", asset("image/png", touchIconPNG))
+	m.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		headers(w)
+		h.render(w, http.StatusOK, "login", page{Title: "Sign in"})
+	})
+	m.HandleFunc("POST /login", h.login)
+	m.HandleFunc("POST /logout", h.auth(h.logout))
+	m.HandleFunc("GET /{$}", h.auth(h.home))
+	m.HandleFunc("GET /week/{week}", h.auth(h.week))
+	m.HandleFunc("POST /week/{week}/draft", h.auth(h.draft))
+	m.HandleFunc("POST /week/{week}/groceries", h.auth(h.groceries))
+	m.HandleFunc("POST /week/{week}/ingredients", h.auth(h.ingredients))
+	m.HandleFunc("GET /week/{week}/{slot}", h.auth(h.choices))
+	m.HandleFunc("POST /week/{week}/{slot}", h.auth(h.swap))
+	m.HandleFunc("POST /requests", h.auth(h.request))
+	m.HandleFunc("GET /settings", h.auth(h.settings))
+	m.HandleFunc("POST /settings", h.auth(h.saveSettings))
+	m.HandleFunc("POST /settings/password", h.auth(h.password))
+	m.HandleFunc("GET /api/today", h.today)
+}
+
+func asset(kind string, b []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "max-age=3600")
+		_, _ = w.Write(b)
+	}
+}
+
+// ---- signing in
+
+type session struct {
+	Person store.Person
+	CSRF   string
+	hash   []byte
+}
+
+type handlerFunc func(w http.ResponseWriter, r *http.Request, s *session)
+
+// HashToken is how session and reader tokens are stored.
+func HashToken(t string) []byte {
+	s := sha256.Sum256([]byte(t))
+	return s[:]
+}
+
+// NewToken makes a 256-bit random token.
+func NewToken() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// auth signs the request in from its cookie, and for a POST checks the
+// origin and the CSRF token.
+func (h *Handler) auth(next handlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		headers(w)
+		var s session
+		c, err := r.Cookie(CookieName)
+		if err == nil && len(c.Value) == 43 {
+			s.hash = HashToken(c.Value)
+			s.Person, s.CSRF, err = h.Store.Session(r.Context(), s.hash, sessionIdle)
+		} else {
+			err = store.ErrNotFound
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			if r.Method == http.MethodGet {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
+			http.Error(w, "Signed out. Sign in again.", http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			h.Log.Error("session lookup", "err", err)
+			http.Error(w, "The planner is unavailable right now.", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method == http.MethodPost {
+			if !sameOrigin(r) {
+				http.Error(w, "Refused: the form came from another site.", http.StatusForbidden)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "That form couldn't be read.", http.StatusBadRequest)
+				return
+			}
+			if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(s.CSRF)) != 1 {
+				http.Error(w, "Refused: the form has expired. Reload the page and try again.", http.StatusForbidden)
+				return
+			}
+		}
+		next(w, r, &s)
+	}
+}
+
+// sameOrigin: a browser sends Origin (or at least Referer) with a POST; if
+// either is there it must be this host. SameSite=Strict and the CSRF token
+// are the other two locks.
+func sameOrigin(r *http.Request) bool {
+	src := r.Header.Get("Origin")
+	if src == "" || src == "null" {
+		src = r.Header.Get("Referer")
+	}
+	if src == "" {
+		return true
+	}
+	u, err := url.Parse(src)
+	if err != nil {
+		return false
+	}
+	// Behind a proxy (Tailscale Serve) the browser's host may arrive as
+	// X-Forwarded-Host, which a browser can't set itself.
+	return u.Host == r.Host || u.Host == r.Header.Get("X-Forwarded-Host")
+}
+
+func headers(w http.ResponseWriter) {
+	hd := w.Header()
+	hd.Set("Cache-Control", "no-store")
+	hd.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Referrer-Policy", "same-origin")
+	hd.Set("X-Frame-Options", "DENY")
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
+	headers(w)
+	if !sameOrigin(r) {
+		http.Error(w, "Refused: the form came from another site.", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "That form couldn't be read.", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(r.PostForm.Get("username"))
+	fail := func(status int, msg string) {
+		h.render(w, status, "login", page{Title: "Sign in", Error: msg, Username: name})
+	}
+	if !h.Global.Allow(0) {
+		fail(http.StatusTooManyRequests, "Too many sign-in attempts. Wait a few minutes.")
+		return
+	}
+	p, hash, err := h.Store.PasswordHash(r.Context(), name)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		h.Log.Error("sign-in lookup", "err", err)
+		fail(http.StatusServiceUnavailable, "The planner is unavailable right now.")
+		return
+	}
+	if err == nil && !h.PerPerson.Allow(p.ID) {
+		h.Log.Warn("sign-in rate limited", "person", p.ID)
+		fail(http.StatusTooManyRequests, "Too many sign-in attempts. Wait a few minutes.")
+		return
+	}
+	known := err == nil && hash != ""
+	if !known {
+		hash = dummyHash() // same work whether or not the person exists
+	}
+	ok, verr := VerifyPassword(hash, r.PostForm.Get("password"))
+	if verr != nil {
+		h.Log.Error("password hash unreadable", "person", p.ID)
+	}
+	if !known || !ok || verr != nil {
+		h.Log.Info("sign-in failed", "person", p.ID)
+		fail(http.StatusUnauthorized, "Wrong name or password.")
+		return
+	}
+	token, expires := NewToken(), time.Now().Add(sessionLife)
+	if err := h.Store.CreateSession(r.Context(), HashToken(token), p.ID, NewToken(), expires); err != nil {
+		h.Log.Error("creating session", "err", err)
+		fail(http.StatusServiceUnavailable, "The planner is unavailable right now.")
+		return
+	}
+	h.Log.Info("signed in", "person", p.ID)
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Expires: expires,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request, s *session) {
+	if err := h.Store.DeleteSession(r.Context(), s.hash); err != nil {
+		h.Log.Error("signing out", "err", err)
+	}
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}
+
+// ---- the week
+
+// home shows the week people care about now: from Thursday, the next one.
+func (h *Handler) home(w http.ResponseWriter, r *http.Request, _ *session) {
+	now := h.Now()
+	week := schedule.ThisWeek(now)
+	if now.Weekday() >= time.Thursday {
+		week = schedule.Week(now)
+	}
+	http.Redirect(w, r, "/week/"+week, http.StatusSeeOther)
+}
+
+// start checks the week in the address: a Sunday, not too far away.
+func (h *Handler) start(w http.ResponseWriter, r *http.Request) (time.Time, bool) {
+	d, err := time.Parse(dateOnly, r.PathValue("week"))
+	this, _ := time.Parse(dateOnly, schedule.ThisWeek(h.Now()))
+	if err != nil || d.Weekday() != time.Sunday || d.Before(this.AddDate(0, 0, -7*weeksAround)) || d.After(this.AddDate(0, 0, 7*weeksAround)) {
+		http.Error(w, "There is no such week here.", http.StatusNotFound)
+		return d, false
+	}
+	return d, true
+}
+
+// future: the whole week is still ahead, so it can be planned anew.
+func (h *Handler) future(d time.Time) bool { return d.Format(dateOnly) > h.Now().Format(dateOnly) }
+
+var notices = map[string]string{
+	"swapped": "Changed. If the groceries are listed already, update them below.", "asked": "Added to the requests.",
+	"saved": "Saved. It counts from the next plan on.", "password": "Password changed.",
+	"busy": "The planner is busy with a draft. Try again in a few minutes.",
+}
+
+func (h *Handler) week(w http.ResponseWriter, r *http.Request, s *session) {
+	d, ok := h.start(w, r)
+	if !ok {
+		return
+	}
+	h.showWeek(w, r, s, d, http.StatusOK, notices[r.URL.Query().Get("m")], "")
+}
+
+func (h *Handler) showWeek(w http.ResponseWriter, r *http.Request, s *session, d time.Time, status int, notice, problem string) {
+	start := d.Format(dateOnly)
+	p := h.page(s, "Week of "+d.Format("January 2"))
+	p.Notice, p.Error, p.Week = notice, problem, start
+	p.Prev, p.Next = d.AddDate(0, 0, -7).Format(dateOnly), d.AddDate(0, 0, 7).Format(dateOnly)
+	p.Future, p.Today = h.future(d), h.Now().Format(dateOnly)
+	h.mu.Lock()
+	p.Drafting = h.drafting[start]
+	if h.failed[start] && p.Error == "" && !p.Drafting {
+		p.Error = "The last draft failed. Is Mealie up? The details are in the service's log."
+	}
+	h.mu.Unlock()
+	if p.Drafting {
+		p.Refresh = 10
+	}
+	v, err := h.Planner.View(r.Context(), start)
+	if err != nil {
+		h.Log.Error("reading the week", "err", err)
+		if p.Error == "" {
+			p.Error = "The week can't be read from Mealie right now."
+		}
+		status = http.StatusBadGateway
+	} else {
+		p.View = &v
+	}
+	h.render(w, status, "week", p)
+}
+
+func (h *Handler) draft(w http.ResponseWriter, r *http.Request, s *session) {
+	d, ok := h.start(w, r)
+	if !ok {
+		return
+	}
+	if !h.future(d) {
+		h.showWeek(w, r, s, d, http.StatusBadRequest, "", "That week has begun: change its meals one by one.")
+		return
+	}
+	start := d.Format(dateOnly)
+	h.mu.Lock()
+	running := len(h.drafting) > 0
+	if !running {
+		h.drafting[start] = true
+		delete(h.failed, start)
+	}
+	h.mu.Unlock()
+	if running {
+		http.Redirect(w, r, "/week/"+start+"?m=busy", http.StatusSeeOther)
+		return
+	}
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		ctx, cancel := context.WithTimeout(h.Base, modelWait+5*time.Minute)
+		defer cancel()
+		_, err := h.Planner.MakePlan(ctx, start, modelWait, true)
+		if err != nil {
+			h.Log.Error("drafting", "err", err)
+		}
+		h.mu.Lock()
+		delete(h.drafting, start)
+		if err != nil {
+			h.failed[start] = true
+		}
+		h.mu.Unlock()
+	}()
+	http.Redirect(w, r, "/week/"+start, http.StatusSeeOther)
+}
+
+func (h *Handler) groceries(w http.ResponseWriter, r *http.Request, s *session) {
+	d, ok := h.start(w, r)
+	if !ok {
+		return
+	}
+	res, err := h.Planner.UpdateGroceries(r.Context(), d.Format(dateOnly))
+	if err != nil {
+		h.Log.Error("groceries", "err", err)
+		h.showWeek(w, r, s, d, http.StatusBadGateway, "", "The grocery list couldn't be updated. Trying again is safe.")
+		return
+	}
+	msg := fmt.Sprintf("Grocery list: %d added, %d changed, %d removed.", res.Created, res.Updated, res.Removed)
+	if res.LeftAlone > 0 {
+		msg += fmt.Sprintf(" %d left alone, because someone changed, ticked or deleted them.", res.LeftAlone)
+	}
+	h.showWeek(w, r, s, d, http.StatusOK, msg, "")
+}
+
+func (h *Handler) ingredients(w http.ResponseWriter, r *http.Request, s *session) {
+	d, ok := h.start(w, r)
+	if !ok {
+		return
+	}
+	n, err := h.Planner.FixIngredients(r.Context(), d.Format(dateOnly))
+	if err != nil {
+		h.Log.Error("splitting ingredients", "err", err)
+		h.showWeek(w, r, s, d, http.StatusBadGateway, "", "Mealie couldn't split the ingredients.")
+		return
+	}
+	h.showWeek(w, r, s, d, http.StatusOK, fmt.Sprintf("Mealie split %d ingredient line(s). It can misread some, so look them over in Mealie.", n), "")
+}
+
+const bestShown = 8
+
+func (h *Handler) choices(w http.ResponseWriter, r *http.Request, s *session) {
+	d, ok := h.start(w, r)
+	if !ok {
+		return
+	}
+	i := plan.SlotIndex(r.PathValue("slot"))
+	if i < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	p := h.page(s, plan.Slots[i].Name())
+	p.Week, p.Slot, p.Error = d.Format(dateOnly), plan.Slots[i].Key, problems[r.URL.Query().Get("e")]
+	all, err := h.Planner.Choices(r.Context(), p.Week, p.Slot)
+	if err != nil {
+		h.Log.Error("listing choices", "err", err)
+		p.Error = "The recipes can't be read from Mealie right now."
+		h.render(w, http.StatusBadGateway, "choices", p)
+		return
+	}
+	n := min(bestShown, len(all))
+	p.Best, p.Rest = all[:n], all[n:]
+	h.render(w, http.StatusOK, "choices", p)
+}
+
+var problems = map[string]string{"swap": "That couldn't be changed. Is the recipe still in Mealie?"}
+
+func (h *Handler) swap(w http.ResponseWriter, r *http.Request, _ *session) {
+	d, ok := h.start(w, r)
+	if !ok {
+		return
+	}
+	slot := r.PathValue("slot")
+	if plan.SlotIndex(slot) < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	title := strings.Join(strings.Fields(r.PostForm.Get("title")), " ")
+	if x := []rune(title); len(x) > 80 {
+		title = string(x[:80])
+	}
+	if err := h.Planner.SetMeal(r.Context(), d.Format(dateOnly), slot, r.PostForm.Get("recipe"), title); err != nil {
+		h.Log.Error("changing a meal", "err", err)
+		http.Redirect(w, r, "/week/"+d.Format(dateOnly)+"/"+slot+"?e=swap", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/week/"+d.Format(dateOnly)+"?m=swapped", http.StatusSeeOther)
+}
+
+func (h *Handler) request(w http.ResponseWriter, r *http.Request, s *session) {
+	week, err := time.Parse(dateOnly, r.PostForm.Get("week"))
+	if err != nil {
+		week, _ = time.Parse(dateOnly, schedule.Week(h.Now()))
+	}
+	text := strings.Join(strings.Fields(r.PostForm.Get("text")), " ")
+	if n := len([]rune(text)); n == 0 || n > maxRequest {
+		h.showWeek(w, r, s, week, http.StatusBadRequest, "", fmt.Sprintf("A request needs 1 to %d characters.", maxRequest))
+		return
+	}
+	if err := h.Planner.AddRequest(r.Context(), text); err != nil {
+		h.Log.Error("adding a request", "err", err)
+		h.showWeek(w, r, s, week, http.StatusBadGateway, "", "The request couldn't be added to Vikunja.")
+		return
+	}
+	http.Redirect(w, r, "/week/"+week.Format(dateOnly)+"?m=asked", http.StatusSeeOther)
+}
+
+// ---- settings
+
+func (h *Handler) settings(w http.ResponseWriter, r *http.Request, s *session) {
+	st, err := h.Planner.Settings(r.Context())
+	p := h.page(s, "Settings")
+	p.Notice, p.Settings = notices[r.URL.Query().Get("m")], st
+	if err != nil {
+		h.Log.Error("reading settings", "err", err)
+		p.Error = "The settings can't be read right now."
+	}
+	h.render(w, http.StatusOK, "settings", p)
+}
+
+func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *session) {
+	f := r.PostForm
+	var bad error
+	num := func(k string) int {
+		n, err := strconv.Atoi(strings.TrimSpace(f.Get(k)))
+		if err != nil {
+			bad = errors.New("the numbers must be whole numbers")
+		}
+		return n
+	}
+	st := plan.Settings{Servings: num("servings"), WeeknightMin: num("weeknight_min"), ReheatMin: num("reheat_min"),
+		Targets: strings.TrimSpace(f.Get("targets")), Prefer: strings.TrimSpace(f.Get("prefer")), Avoid: strings.TrimSpace(f.Get("avoid")),
+		Note: strings.TrimSpace(f.Get("note")), MaxSuggestions: num("max_suggestions"), Feeds: strings.Join(strings.Fields(f.Get("feeds")), "\n")}
+	if bad == nil {
+		bad = st.Check()
+	}
+	p := h.page(s, "Settings")
+	p.Settings = st
+	if bad != nil {
+		p.Error = "Not saved: " + bad.Error() + "."
+		h.render(w, http.StatusBadRequest, "settings", p)
+		return
+	}
+	if err := h.Store.SaveSettings(r.Context(), st); err != nil {
+		h.Log.Error("saving settings", "err", err)
+		p.Error = "The settings couldn't be saved right now."
+		h.render(w, http.StatusServiceUnavailable, "settings", p)
+		return
+	}
+	http.Redirect(w, r, "/settings?m=saved", http.StatusSeeOther)
+}
+
+func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
+	fail := func(status int, msg string) {
+		p := h.page(s, "Settings")
+		p.Settings, _ = h.Planner.Settings(r.Context())
+		p.Error = msg
+		h.render(w, status, "settings", p)
+	}
+	if !h.PerPerson.Allow(s.Person.ID) {
+		fail(http.StatusTooManyRequests, "Too many attempts. Wait a few minutes.")
+		return
+	}
+	_, hash, err := h.Store.PasswordHash(r.Context(), s.Person.Name)
+	if err != nil {
+		fail(http.StatusServiceUnavailable, "The planner is unavailable right now.")
+		return
+	}
+	if ok, err := VerifyPassword(hash, r.PostForm.Get("current")); err != nil || !ok {
+		fail(http.StatusForbidden, "The current password is wrong.")
+		return
+	}
+	pw := r.PostForm.Get("new")
+	if pw != r.PostForm.Get("again") {
+		fail(http.StatusBadRequest, "The new passwords aren't the same.")
+		return
+	}
+	hash, err = HashPassword(pw)
+	if err != nil {
+		fail(http.StatusBadRequest, "Not changed: "+err.Error()+".")
+		return
+	}
+	// Signs out every session, this one included; then start a fresh one.
+	if err := h.Store.SetPassword(r.Context(), s.Person.ID, hash); err != nil {
+		h.Log.Error("changing a password", "err", err)
+		fail(http.StatusServiceUnavailable, "The planner is unavailable right now.")
+		return
+	}
+	token, expires := NewToken(), time.Now().Add(sessionLife)
+	if err := h.Store.CreateSession(r.Context(), HashToken(token), s.Person.ID, NewToken(), expires); err != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Expires: expires,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.Redirect(w, r, "/settings?m=password", http.StatusSeeOther)
+}
+
+// ---- for other systems
+
+func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
+	headers(w)
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(token) != 43 {
+		http.Error(w, "a token is needed", http.StatusUnauthorized)
+		return
+	}
+	known, err := h.Store.ReaderKnown(r.Context(), HashToken(token))
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !known {
+		http.Error(w, "unknown token", http.StatusUnauthorized)
+		return
+	}
+	t, err := h.Planner.Today(r.Context(), h.Now())
+	if err != nil {
+		h.Log.Error("summary", "err", err)
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(t)
+}

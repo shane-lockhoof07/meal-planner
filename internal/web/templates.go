@@ -1,0 +1,323 @@
+package web
+
+import (
+	"bytes"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"meal-planner/internal/plan"
+	"meal-planner/internal/planner"
+)
+
+type page struct {
+	Title, Notice, Error, Username, CSRF, Person, Version string
+	Refresh                                               int
+
+	Week, Prev, Next, Today, Slot string
+	Future, Drafting              bool
+	View                          *planner.WeekView
+	Best, Rest                    []planner.Choice
+	Settings                      plan.Settings
+	MealieLink                    string
+}
+
+func (h *Handler) page(s *session, title string) page {
+	return page{Title: title, CSRF: s.CSRF, Person: s.Person.Name, Version: h.Version, MealieLink: strings.TrimRight(h.MealieLink, "/")}
+}
+
+var funcs = template.FuncMap{
+	"day": func(d string) string {
+		t, err := time.Parse(dateOnly, d)
+		if err != nil {
+			return d
+		}
+		return t.Format("Jan 2")
+	},
+	"recipe":   func(base, slug string) string { return base + "/g/home/r/" + url.PathEscape(slug) },
+	"features": func() string { return strings.Join(plan.Features, ", ") },
+	"listOf":   func(p page, l []planner.Choice) listView { return listView{p, l} },
+	"slots": func(d planner.Day) []slotView {
+		return []slotView{{"Lunch", d.Lunch}, {"Dinner", d.Dinner}}
+	},
+}
+
+type slotView struct {
+	Label string
+	Meal  *planner.Meal
+}
+
+var pages = func() map[string]*template.Template {
+	out := map[string]*template.Template{}
+	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML} {
+		out[name] = template.Must(template.Must(template.New(name).Funcs(funcs).Parse(layoutHTML)).Parse(body))
+	}
+	return out
+}()
+
+func (h *Handler) render(w http.ResponseWriter, status int, name string, p page) {
+	var b bytes.Buffer
+	if err := pages[name].Execute(&b, p); err != nil {
+		h.Log.Error("rendering", "page", name, "err", err)
+		http.Error(w, "That page couldn't be made.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(b.Bytes())
+}
+
+// The pages are plain HTML forms: no JavaScript, so the Content Security
+// Policy can forbid scripts entirely.
+
+const layoutHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}};url=/week/{{.Week}}">
+{{end}}<title>{{.Title}} · meals</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">meals</a>
+  {{if .Person}}
+  <nav>
+    <a href="/">Plan</a>
+    <a href="/settings">Settings</a>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="link">Sign out</button>
+    </form>
+  </nav>
+  {{end}}
+</header>
+<main>
+{{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+{{template "body" .}}
+</main>
+</body>
+</html>`
+
+const loginHTML = `{{define "body"}}
+<section class="narrow">
+<h1>Sign in</h1>
+<form method="post" action="/login">
+  <label>Name <input name="username" value="{{.Username}}" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Sign in</button>
+</form>
+<p class="hint">No password yet? Where the planner runs: <code>meal-planner password &lt;name&gt;</code></p>
+</section>
+{{end}}`
+
+const weekHTML = `{{define "body"}}
+{{$p := .}}
+<div class="weeknav">
+  <a href="/week/{{.Prev}}" aria-label="The week before">← {{day .Prev}}</a>
+  <h1>{{.Title}}</h1>
+  <a href="/week/{{.Next}}" aria-label="The week after">{{day .Next}} →</a>
+</div>
+{{if .Drafting}}<p class="notice" role="status">Making a plan. It can take a few minutes; this page reloads by itself.</p>{{end}}
+
+{{with .View}}
+{{if eq .Recipes 0}}
+<section><h2>No recipes yet</h2><p>Add some main courses in Mealie; about nine fill a week without repeats.</p></section>
+{{end}}
+<div class="days">
+{{range .Days}}
+<section class="day{{if eq .Date $p.Today}} today{{end}}">
+  <h2>{{.Name}} <span>{{day .Date}}</span></h2>
+  {{if .CookAhead}}<details class="ahead" open><summary>Cook ahead</summary><ul>{{range .CookAhead}}<li>{{.}}</li>{{end}}</ul></details>{{end}}
+  {{range slots .}}{{$label := .Label}}{{with .Meal}}
+  <div class="meal {{.Kind}}">
+    <div class="what"><span class="label">{{$label}}</span>
+      {{if and .Slug $p.MealieLink}}<a class="name" href="{{recipe $p.MealieLink .Slug}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}
+      {{if .New}}<span class="tag">New</span>{{end}}
+      {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
+    </div>
+    {{if or .Minutes .Servings .Why}}<div class="about">
+      {{if .Minutes}}<span{{if .OverLimit}} class="over" title="Longer than your limit for this day"{{end}}>{{.Minutes}} min{{if .OverLimit}}, longer than usual{{end}}</span>{{end}}
+      {{if .Servings}}<span>{{.Servings}}</span>{{end}}
+      {{if .Why}}<span class="why">{{.Why}}</span>{{end}}
+    </div>{{end}}
+  </div>
+  {{end}}{{end}}
+</section>
+{{end}}
+</div>
+
+{{if .Targets}}
+<section>
+<h2>This week's targets</h2>
+<ul class="targets">{{range .Targets}}<li class="{{if .OK}}ok{{else}}miss{{end}}"><span class="mark" aria-hidden="true">{{if .OK}}✓{{else}}!{{end}}</span> {{.Label}} <span class="hint">(has {{.Have}}{{if not .OK}}, not met{{end}})</span></li>{{end}}</ul>
+</section>
+{{end}}
+
+{{if .Unparsed}}
+<section>
+<h2>Ingredients to split</h2>
+<p>These have ingredients as plain text, which the grocery list can't add up: {{range $i, $n := .Unparsed}}{{if $i}}, {{end}}{{$n}}{{end}}.</p>
+<form method="post" action="/week/{{$p.Week}}/ingredients"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button>Have Mealie split them</button></form>
+</section>
+{{end}}
+
+<section>
+<h2>Plan and groceries</h2>
+{{with .Draft}}<p class="hint">Drafted {{.MadeAt.Local.Format "Mon Jan 2, 15:04"}}{{if .ByModel}} with the model's help{{else}} by the rules alone{{end}}.{{if .Remark}} {{.Remark}}{{end}}</p>{{end}}
+<div class="row">
+  {{if $p.Future}}<form method="post" action="/week/{{$p.Week}}/draft"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button{{if $p.Drafting}} disabled{{end}}>{{if .Draft}}Make a new draft{{else}}Make a plan{{end}}</button></form>{{end}}
+  <form method="post" action="/week/{{$p.Week}}/groceries"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button class="second">Update the grocery list</button></form>
+</div>
+<p class="hint">{{if $p.Future}}A new draft keeps the meals you chose and what was asked for. {{end}}Updating the list leaves alone what you changed, ticked or deleted.</p>
+</section>
+{{end}}
+
+<section>
+<h2>Ask for something</h2>
+<form method="post" action="/requests" class="ask">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="week" value="{{.Week}}">
+  <label>For the next plan <input name="text" maxlength="200" required placeholder="Tacos on Friday, use up the spinach, out on Tuesday"></label>
+  <button class="second">Add request</button>
+</form>
+</section>
+{{end}}`
+
+const choicesHTML = `{{define "body"}}
+{{$p := .}}
+<p><a href="/week/{{.Week}}">← Back to the week</a></p>
+<h1>{{.Title}}</h1>
+<section>
+<h2>Best fits</h2>
+<p class="hint">Ranked by your targets, what else is planned that week, time, and what you ate lately.</p>
+{{template "list" listOf $p .Best}}
+</section>
+{{if .Rest}}<section><details><summary>All other recipes ({{len .Rest}})</summary>{{template "list" listOf $p .Rest}}</details></section>{{end}}
+<section>
+<h2>No cooking</h2>
+<form method="post" action="/week/{{.Week}}/{{.Slot}}" class="ask">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>What happens instead <input name="title" maxlength="80" value="Eating out" required></label>
+  <button class="second">Use this</button>
+</form>
+</section>
+{{end}}
+{{define "list"}}{{$p := .Page}}
+<ul class="choices">
+{{range .List}}
+<li><form method="post" action="/week/{{$p.Week}}/{{$p.Slot}}">
+  <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="recipe" value="{{.ID}}">
+  <div><b>{{.Name}}</b>{{if .New}} <span class="tag">New</span>{{end}}
+    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}</div></div>
+  <button class="small" aria-label="Use {{.Name}}">Use</button>
+</form></li>
+{{else}}<li class="hint">No main courses in Mealie yet.</li>
+{{end}}
+</ul>
+{{end}}`
+
+const settingsHTML = `{{define "body"}}
+{{with .Settings}}
+<h1>Settings</h1>
+<form method="post" action="/settings">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<section>
+<h2>Meals</h2>
+<div class="row">
+  <label>Servings per meal, for everyone <input type="number" name="servings" min="1" max="20" value="{{.Servings}}" required></label>
+  <label>Minutes, Wednesday <input type="number" name="weeknight_min" min="0" max="600" value="{{.WeeknightMin}}" required></label>
+  <label>Minutes, other weekdays <input type="number" name="reheat_min" min="0" max="600" value="{{.ReheatMin}}" required></label>
+</div>
+<p class="hint">Dinners from Sunday to Thursday are doubled, for lunch the next day. The time limits are soft; 0 is no limit.</p>
+<label>Weekly targets <input name="targets" value="{{.Targets}}" placeholder="fish>=2 dinners, red_meat<=1"></label>
+<label>Prefer <input name="prefer" value="{{.Prefer}}" placeholder="vegetables, whole_grain"></label>
+<label>Avoid <input name="avoid" value="{{.Avoid}}" placeholder="processed_meat"></label>
+<p class="hint">Words to use: {{features}}.</p>
+<label>Anything else the model should know <textarea name="note" rows="3" maxlength="600">{{.Note}}</textarea></label>
+</section>
+<section>
+<h2>New recipes</h2>
+<label>At most this many a week (0 = none) <input type="number" name="max_suggestions" min="0" max="5" value="{{.MaxSuggestions}}" required></label>
+<label>Recipe sites' RSS feeds, one per line <textarea name="feeds" rows="5" spellcheck="false">{{.Feeds}}</textarea></label>
+<p class="hint">New ones are imported into Mealie and marked "New" in the plan. Leave one in and it stays; change it for another and it isn't planned again.</p>
+</section>
+<button>Save</button>
+</form>
+{{end}}
+<section>
+<h2>Password</h2>
+<form method="post" action="/settings/password" class="narrow">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="username" value="{{.Person}}" autocomplete="username">
+  <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+  <label>New password (12 or more characters) <input name="new" type="password" autocomplete="new-password" minlength="12" required></label>
+  <label>New password again <input name="again" type="password" autocomplete="new-password" minlength="12" required></label>
+  <button class="second">Change password</button>
+</form>
+<p class="hint">Changing it signs you out everywhere else.</p>
+</section>
+<p class="hint">meal-planner {{.Version}}</p>
+{{end}}`
+
+const css = `:root { color-scheme: light dark; --fg: #1d211c; --bg: #f5f6f2; --card: #fff; --dim: #61685e;
+  --line: #d9ddd3; --accent: #2f6f3e; --on: #fff; --warn: #9a5b00; --bad: #c2313a; }
+@media (prefers-color-scheme: dark) { :root { --fg: #eaeee7; --bg: #121411; --card: #1b1e1a; --dim: #9fa79b;
+  --line: #30352e; --accent: #7cc48c; --on: #10200f; --warn: #e6b04f; --bad: #ff7f86; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); overflow-wrap: anywhere; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+  padding: .75rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.brand { font-weight: 700; color: var(--fg); text-decoration: none; }
+nav { display: flex; gap: 1rem; align-items: center; }
+nav a { color: var(--fg); text-decoration: none; }
+main { max-width: 64rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+main a { color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1.1rem; margin: 1rem 0; }
+h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0 .6rem; }
+.weeknav { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.weeknav h1 { text-align: center; } .weeknav a { white-space: nowrap; text-decoration: none; }
+.days { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); margin: 1rem 0; }
+.day { margin: 0; } .day h2 span { color: var(--dim); font-weight: 400; }
+.day.today { border-color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
+.meal { padding: .55rem 0; border-top: 1px solid var(--line); }
+.what { display: flex; align-items: baseline; gap: .5rem; }
+.label { color: var(--dim); font-size: .85rem; flex: 0 0 3.2rem; }
+.name { flex: 1; font-weight: 600; } a.name { color: var(--fg); }
+.meal.note .name, .meal.open .name { font-weight: 400; color: var(--dim); }
+.change { font-size: .9rem; padding: .2rem 0 .2rem .4rem; }
+.about { color: var(--dim); font-size: .85rem; display: flex; flex-wrap: wrap; gap: .1rem .8rem; }
+.meal .about { margin-left: 3.7rem; } .why { flex-basis: 100%; }
+.over { color: var(--warn); }
+.tag { font-size: .75rem; font-weight: 600; color: var(--on); background: var(--accent); border-radius: 6px; padding: .05rem .4rem; }
+.ahead { font-size: .9rem; margin-bottom: .6rem; } .ahead summary { font-weight: 600; cursor: pointer; } .ahead ul { margin: .3rem 0; padding-left: 1.1rem; }
+.targets { list-style: none; padding: 0; margin: 0; } .targets li { padding: .15rem 0; }
+.mark { display: inline-block; width: 1.2rem; font-weight: 700; } .ok .mark { color: var(--accent); } .miss .mark { color: var(--warn); }
+.choices { list-style: none; padding: 0; margin: 0; } .choices li { border-top: 1px solid var(--line); padding: .55rem 0; }
+.choices form { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+details > summary { cursor: pointer; }
+label { display: block; margin: .6rem 0; color: var(--dim); font-size: .9rem; }
+input, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; margin-top: .25rem; }
+button { font: inherit; border: 1px solid var(--accent); border-radius: 8px; padding: .5rem .9rem; background: var(--accent); color: var(--on); cursor: pointer; }
+button.second { background: transparent; color: var(--accent); } button.small { padding: .4rem .9rem; font-size: .9rem; }
+button.link { background: none; border: 0; color: var(--dim); padding: 0; } button[disabled] { opacity: .5; cursor: default; }
+form.inline { display: inline; }
+.row { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; } .row label { flex: 1 1 10rem; margin: .3rem 0; }
+.ask { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; } .ask label { flex: 1 1 16rem; margin: 0; }
+.narrow { max-width: 26rem; }
+.notice, .error { border-radius: 10px; padding: .6rem .9rem; border: 1px solid; }
+.notice { border-color: var(--accent); } .error { border-color: var(--bad); color: var(--bad); }
+.hint { color: var(--dim); font-size: .88rem; }
+code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }`
+
+type listView struct {
+	Page page
+	List []planner.Choice
+}

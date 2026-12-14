@@ -51,6 +51,11 @@ func (s Slot) on(now time.Time, addDays int) time.Time {
 	return time.Date(now.Year(), now.Month(), now.Day()+addDays, s.Hour, s.Minute, 0, 0, now.Location())
 }
 
+// ThisWeek is the Sunday the current week began on, as YYYY-MM-DD.
+func ThisWeek(t time.Time) string {
+	return time.Date(t.Year(), t.Month(), t.Day()-int(t.Weekday()), 0, 0, 0, 0, t.Location()).Format("2006-01-02")
+}
+
 // Week is the planned week a step on this day belongs to: the next Sunday,
 // as YYYY-MM-DD. Weeks run Sunday to Saturday.
 func Week(t time.Time) string {

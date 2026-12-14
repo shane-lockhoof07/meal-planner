@@ -7,13 +7,25 @@
 //	MEALS_VIKUNJA_URL       Vikunja's base URL as this service reaches it      (required)
 //	MEALS_VIKUNJA_LINK      Vikunja as your phone reaches it: what tapping a notification opens
 //	MEALS_REQUESTS_PROJECT  the shared Vikunja project with requests           (default "Meal requests")
-//	MEALS_MEALIE_URL        Mealie's base URL as this service reaches it       (for the grocery list)
+//	MEALS_MEALIE_URL        Mealie's base URL as this service reaches it       (for the plan and grocery list)
 //	MEALS_GROCERIES_PROJECT the shared Vikunja project for groceries           (default "Groceries")
 //	MEALS_PROMPT_AT         when to ask for requests                           (default "Thu 17:00")
 //	MEALS_GROCERIES_AT      when to make the grocery list                      (default "Sat 01:00")
 //	MEALS_GROCERIES_NOTICE_AT  when to say how that went                       (default "Sat 07:00")
+//	MEALS_DRAFT_AT          when to draft next week's plan                     (default "Thu 23:00")
+//	MEALS_DRAFT_NOTICE_AT   when to say how that went                          (default "Fri 07:00")
+//	MEALS_MODELHUB_URL      model-hub's queue, for a model's help with the plan ("" = by the rules alone)
+//	MEALS_MODEL             which of its models                                (default "gemma4:26b")
+//	MEALS_WEB_LINK          the planner's page as your phone reaches it, over HTTPS
+//	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
 //	MEALS_NTFY_URL          ntfy server                                        (default https://ntfy.sh)
-//	MEALS_ADDR              health endpoint                                    (default :8080)
+//	MEALS_ADDR              the page, /api/today and /healthz                  (default :8080)
+//
+// What the settings page starts from, until someone saves it:
+//
+//	MEALS_SERVINGS (3), MEALS_TARGETS ("fish>=2 dinners, red_meat<=1"), MEALS_PREFER, MEALS_AVOID,
+//	MEALS_NOTE, MEALS_MAX_SUGGESTIONS (0), MEALS_FEEDS (RSS feeds, separated by spaces)
+//
 //	TZ                      the household's time zone                          (default: the system's)
 package main
 
@@ -26,6 +38,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -34,11 +47,14 @@ import (
 
 	"meal-planner/internal/crypto"
 	"meal-planner/internal/mealie"
+	"meal-planner/internal/modelhub"
 	"meal-planner/internal/notify"
+	"meal-planner/internal/plan"
 	"meal-planner/internal/planner"
 	"meal-planner/internal/schedule"
 	"meal-planner/internal/store"
 	"meal-planner/internal/vikunja"
+	"meal-planner/internal/web"
 )
 
 var version = "dev" // set by the build
@@ -52,7 +68,10 @@ const usage = `meal-planner <command>
 
   vikunja-token          save the household's Vikunja API token (asked for, hidden)
   mealie-token           save the household's Mealie API token (asked for, hidden)
+  model-hub-token        save the token for model-hub (asked for, hidden)
   requests               list the open requests
+  plan [YYYY-MM-DD]      draft next week's plan now, or that of the week starting
+                         on that Sunday; --no-model plans by the rules alone
   groceries [YYYY-MM-DD] make or update next week's grocery list now, or that of
                          the week starting on that Sunday; --dry-run only shows it
   person-add <name>      someone who gets the notifications
@@ -60,6 +79,8 @@ const usage = `meal-planner <command>
   ntfy-topic <name>      make a new private topic; shown once, to subscribe to
   ntfy-off <name>        stop a person's notifications
   ntfy-test <name>       send the request prompt to one person now
+  password <name>        set a person's password for the page (asked for, hidden)
+  ha-token [name]        make a read-only token for /api/today; shown once
   status                 what is set up, and when the next step is
 `
 
@@ -90,7 +111,8 @@ func main() {
 
 func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error {
 	commands := map[string]func(context.Context, *planner.Planner, []string) error{
-		"serve": serve, "vikunja-token": vikunjaToken, "mealie-token": mealieToken,
+		"serve": serve, "vikunja-token": vikunjaToken, "mealie-token": mealieToken, "model-hub-token": modelHubToken,
+		"plan": makePlan, "password": password, "ha-token": readerToken,
 		"requests": requests, "groceries": groceries, "person-add": personAdd,
 		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status,
 	}
@@ -130,11 +152,17 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 	if u := os.Getenv("MEALS_MEALIE_URL"); u != "" {
 		p.Mealie = mealie.New(u)
 	}
+	p.HubURL, p.Model, p.WebLink = os.Getenv("MEALS_MODELHUB_URL"), env("MEALS_MODEL", "gemma4:26b"), os.Getenv("MEALS_WEB_LINK")
+	if p.Defaults, err = defaults(); err != nil {
+		return err
+	}
 	for _, s := range []struct {
 		slot     *schedule.Slot
 		key, def string
 	}{
 		{&p.PromptAt, "MEALS_PROMPT_AT", "Thu 17:00"},
+		{&p.DraftAt, "MEALS_DRAFT_AT", "Thu 23:00"},
+		{&p.DraftNoticeAt, "MEALS_DRAFT_NOTICE_AT", "Fri 07:00"},
 		{&p.GroceriesAt, "MEALS_GROCERIES_AT", "Sat 01:00"},
 		{&p.GroceriesNoticeAt, "MEALS_GROCERIES_NOTICE_AT", "Sat 07:00"},
 	} {
@@ -143,6 +171,29 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 		}
 	}
 	return f(ctx, p, args)
+}
+
+// defaults are the settings until someone saves others on the page.
+func defaults() (plan.Settings, error) {
+	s := plan.Defaults()
+	for _, x := range []struct {
+		key string
+		to  *int
+	}{{"MEALS_SERVINGS", &s.Servings}, {"MEALS_MAX_SUGGESTIONS", &s.MaxSuggestions}} {
+		if v := os.Getenv(x.key); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return s, fmt.Errorf("%s must be a whole number", x.key)
+			}
+			*x.to = n
+		}
+	}
+	s.Targets, s.Prefer, s.Avoid, s.Note = os.Getenv("MEALS_TARGETS"), os.Getenv("MEALS_PREFER"), os.Getenv("MEALS_AVOID"), os.Getenv("MEALS_NOTE")
+	s.Feeds = strings.Join(strings.Fields(os.Getenv("MEALS_FEEDS")), "\n")
+	if err := s.Check(); err != nil {
+		return s, fmt.Errorf("the MEALS_ settings: %w", err)
+	}
+	return s, nil
 }
 
 func serve(ctx context.Context, p *planner.Planner, _ []string) error {
@@ -157,8 +208,12 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 		}
 		fmt.Fprintln(w, "ok")
 	})
+	site := web.New(p.Store, p, p.Log)
+	site.Version, site.MealieLink, site.Base = version, os.Getenv("MEALS_MEALIE_LINK"), ctx
+	site.Register(mux)
+	// Writes are slow on purpose: a grocery list is many small calls.
 	srv := &http.Server{Addr: env("MEALS_ADDR", ":8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		ReadTimeout: 10 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: time.Minute}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	go p.Run(ctx, time.Minute)
@@ -169,7 +224,9 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return srv.Shutdown(sctx)
+	err := srv.Shutdown(sctx)
+	site.Wait()
+	return err
 }
 
 func vikunjaToken(ctx context.Context, p *planner.Planner, _ []string) error {
@@ -222,7 +279,124 @@ func mealieToken(ctx context.Context, p *planner.Planner, _ []string) error {
 	if err := p.Store.SetConnection(ctx, "mealie", sealed); err != nil {
 		return err
 	}
-	fmt.Println("Saved. The first grocery list:", p.GroceriesAt.Next(time.Now()).Format("Mon 2 Jan 15:04"))
+	fmt.Println("Saved. The first plan:", p.DraftAt.Next(time.Now()).Format("Mon 2 Jan 15:04"), "and grocery list:", p.GroceriesAt.Next(time.Now()).Format("Mon 2 Jan 15:04"))
+	return nil
+}
+
+func modelHubToken(ctx context.Context, p *planner.Planner, _ []string) error {
+	if p.HubURL == "" {
+		return errors.New("MEALS_MODELHUB_URL is not set")
+	}
+	token, err := readHidden("model-hub token: ")
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		return errors.New("nothing entered")
+	}
+	// Any call that needs the token will do.
+	if err := modelhub.New(p.HubURL, token).Heartbeat(ctx, 0, nil); err != nil {
+		return err
+	}
+	sealed, err := p.Keys.Seal(planner.ConnectionContext("model-hub"), token)
+	if err != nil {
+		return err
+	}
+	if err := p.Store.SetConnection(ctx, "model-hub", sealed); err != nil {
+		return err
+	}
+	fmt.Printf("Saved. %s helps with the plan from now on.\n", p.Model)
+	return nil
+}
+
+func makePlan(ctx context.Context, p *planner.Planner, args []string) error {
+	week := schedule.Week(time.Now())
+	for _, a := range args {
+		if a == "--no-model" {
+			p.HubURL = ""
+			continue
+		}
+		if d, err := time.Parse("2006-01-02", a); err != nil || d.Weekday() != time.Sunday {
+			return fmt.Errorf("%q is not a Sunday like %s", a, week)
+		}
+		week = a
+	}
+	if week <= time.Now().Format("2006-01-02") {
+		return errors.New("that week has begun: change its meals on the page or in Mealie")
+	}
+	d, err := p.MakePlan(ctx, week, 5*time.Minute, true)
+	if err != nil {
+		return err
+	}
+	how := "by the rules alone"
+	if d.ByModel {
+		how = "with " + p.Model
+	}
+	fmt.Printf("Week of %s: %d meal(s) planned, %s. %s\n", week, d.Meals, how, d.Remark)
+	v, err := p.View(ctx, week)
+	if err != nil {
+		return err
+	}
+	for _, day := range v.Days {
+		lunch, dinner := "-", "-"
+		if day.Lunch != nil {
+			lunch = day.Lunch.Name
+		}
+		if day.Dinner != nil {
+			dinner = day.Dinner.Name
+		}
+		fmt.Printf("  %-10s lunch: %-32s dinner: %s\n", day.Name, lunch, dinner)
+	}
+	for _, t := range v.Targets {
+		mark := "ok "
+		if !t.OK {
+			mark = "NOT"
+		}
+		fmt.Printf("  %s %s (has %d)\n", mark, t.Label, t.Have)
+	}
+	return nil
+}
+
+func password(ctx context.Context, p *planner.Planner, args []string) error {
+	x, err := person(ctx, p, args)
+	if err != nil {
+		return err
+	}
+	pw, err := readHidden(fmt.Sprintf("New password for %s (%d or more characters): ", x.Name, web.MinPasswordLen))
+	if err != nil {
+		return err
+	}
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		again, err := readHidden("Again: ")
+		if err != nil {
+			return err
+		}
+		if again != pw {
+			return errors.New("they aren't the same; nothing was changed")
+		}
+	}
+	hash, err := web.HashPassword(pw)
+	if err != nil {
+		return err
+	}
+	if err := p.Store.SetPassword(ctx, x.ID, hash); err != nil {
+		return err
+	}
+	fmt.Println("Saved. Earlier sign-ins have ended.")
+	return nil
+}
+
+func readerToken(ctx context.Context, p *planner.Planner, args []string) error {
+	name := "home-assistant"
+	if len(args) > 0 {
+		name = args[0]
+	}
+	token := web.NewToken()
+	if err := p.Store.SetReader(ctx, name, web.HashToken(token)); err != nil {
+		return err
+	}
+	fmt.Printf("Token for %q, shown only now (an earlier one no longer works):\n\n  %s\n\n"+
+		"It can only read the plan: GET /api/today with the header  Authorization: Bearer <token>\n", name, token)
 	return nil
 }
 
@@ -249,7 +423,7 @@ func groceries(ctx context.Context, p *planner.Planner, args []string) error {
 		}
 		return nil
 	}
-	r, err := p.MakeGroceries(ctx, week)
+	r, err := p.UpdateGroceries(ctx, week)
 	if err != nil {
 		return err
 	}
@@ -362,9 +536,17 @@ func status(ctx context.Context, p *planner.Planner, _ []string) error {
 		fmt.Printf("requests        %d open in %q\n", len(reqs), proj.Title)
 	}
 	if _, err := p.Store.Connection(ctx, "mealie"); err != nil {
-		fmt.Println("grocery list    off: run `meal-planner mealie-token`")
+		fmt.Println("plan, groceries off: run `meal-planner mealie-token`")
 	} else {
+		fmt.Printf("next draft      %s\n", p.DraftAt.Next(time.Now()).Format("Mon 2 Jan 15:04 MST"))
 		fmt.Printf("grocery list    %s\n", p.GroceriesAt.Next(time.Now()).Format("Mon 2 Jan 15:04 MST"))
+	}
+	if p.HubURL == "" {
+		fmt.Println("model           off: plans are made by the rules alone")
+	} else if _, err := p.Store.Connection(ctx, "model-hub"); err != nil {
+		fmt.Println("model           off: run `meal-planner model-hub-token`")
+	} else {
+		fmt.Printf("model           %s\n", p.Model)
 	}
 	fmt.Println()
 	return people(ctx, p, nil)

@@ -44,7 +44,10 @@ func (p *Planner) groceries(ctx context.Context, now time.Time) error {
 	if _, done, err := p.Store.Run(ctx, "groceries", week); err != nil || done {
 		return err
 	}
-	res, err := p.MakeGroceries(ctx, week)
+	if err := p.judge(ctx, week); err != nil {
+		p.Log.Warn("settling the new recipes", "err", err)
+	}
+	res, err := p.UpdateGroceries(ctx, week)
 	if err != nil {
 		p.groceriesNext = now.Add(retryAfter)
 		return fmt.Errorf("groceries: %w", err)

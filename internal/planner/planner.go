@@ -1,5 +1,5 @@
-// Package planner runs the weekly steps: the prompt for requests and the
-// grocery list.
+// Package planner runs the weekly steps: the prompt for requests, the plan
+// and the grocery list.
 package planner
 
 import (
@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"meal-planner/internal/crypto"
 	"meal-planner/internal/mealie"
+	"meal-planner/internal/modelhub"
 	"meal-planner/internal/notify"
+	"meal-planner/internal/plan"
 	"meal-planner/internal/schedule"
 	"meal-planner/internal/store"
 	"meal-planner/internal/vikunja"
@@ -29,12 +32,23 @@ type Planner struct {
 	Ntfy    *notify.Ntfy
 	Log     *slog.Logger
 
-	PromptAt, GroceriesAt, GroceriesNoticeAt schedule.Slot
+	HubURL   string // model-hub; "" = plan by the rules alone
+	Model    string
+	Defaults plan.Settings // this install's, until someone saves others
+
+	PromptAt, DraftAt, DraftNoticeAt, GroceriesAt, GroceriesNoticeAt schedule.Slot
 	// Titles of the shared Vikunja projects.
 	RequestsProject, GroceriesProject string
 	VikunjaLink                       string // Vikunja as a phone reaches it; "" = notifications don't open anything
 
-	groceriesNext time.Time // after a failure: not again before this
+	WebLink string // this service's own page as a phone reaches it
+
+	draftNext, groceriesNext time.Time // after a failure: not again before this
+
+	drafting sync.Mutex // one draft at a time; it may wait hours for the model
+	busy     sync.Mutex // one change to a plan or list at a time; short
+	cacheMu  sync.Mutex
+	cache    map[string]cached
 }
 
 // TopicContext and ConnectionContext bind sealed values to their rows.
@@ -63,7 +77,7 @@ func (p *Planner) Tick(ctx context.Context, now time.Time) error {
 	if at, due := p.PromptAt.Due(now, promptWindow); due {
 		asked = p.prompt(ctx, schedule.Week(at))
 	}
-	return errors.Join(asked, p.groceries(ctx, now), p.groceriesNotice(ctx, now))
+	return errors.Join(asked, p.draft(ctx, now), p.draftNotice(ctx, now), p.groceries(ctx, now), p.groceriesNotice(ctx, now))
 }
 
 func (p *Planner) prompt(ctx context.Context, week string) error {
@@ -143,6 +157,21 @@ func (p *Planner) token(ctx context.Context, service string) (string, error) {
 		return "", err
 	}
 	return p.Keys.Open(ConnectionContext(service), sealed)
+}
+
+// hub is model-hub, or nil when it isn't set up.
+func (p *Planner) hub(ctx context.Context) (*modelhub.Client, error) {
+	if p.HubURL == "" || p.Model == "" {
+		return nil, nil
+	}
+	if on, err := p.connected(ctx, "model-hub"); err != nil || !on {
+		return nil, err
+	}
+	token, err := p.token(ctx, "model-hub")
+	if err != nil {
+		return nil, err
+	}
+	return modelhub.New(p.HubURL, token), nil
 }
 
 // connected reports whether a service has been set up.

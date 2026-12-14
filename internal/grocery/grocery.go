@@ -49,6 +49,8 @@ type line struct {
 	amounts          []amount
 	uses             []string // "Sun dinner, Fish tacos: 1 lb"
 	freeze           bool
+	cooked           bool     // some recipe wants it cooked already
+	days             []string // "Sun", "Mon"
 }
 
 const (
@@ -114,6 +116,29 @@ func Build(week time.Time, meals []Meal) []Item {
 			names = append(names, l.title())
 		}
 		out = append(out, Item{Key: "check", Title: fmt.Sprintf("Check at home: %s", plural(float64(len(check)), "thing")), HTML: list(names) + tag})
+	}
+	return out
+}
+
+// Staples lists what several of the meals need cooked: meat, grains and beans
+// used in at least two of them, and whatever a recipe wants cooked already.
+func Staples(week time.Time, meals []Meal) []string {
+	lines := map[string]*line{}
+	for _, m := range meals {
+		for _, in := range m.Lines {
+			add(lines, week, m, in)
+		}
+	}
+	var pick []*line
+	for _, l := range lines {
+		if !l.unparsed && (l.cooked || (len(l.days) >= 2 && (l.aisle == "meat" || l.aisle == "grains"))) {
+			pick = append(pick, l)
+		}
+	}
+	order(pick)
+	var out []string
+	for _, l := range pick {
+		out = append(out, l.title()+" ("+strings.Join(l.days, ", ")+")")
 	}
 	return out
 }
@@ -196,6 +221,10 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 		lines[key] = l
 	}
 	l.add(a)
+	l.cooked = l.cooked || cooked
+	if day := m.Date.Format("Mon"); len(l.days) == 0 || l.days[len(l.days)-1] != day {
+		l.days = append(l.days, day)
+	}
 	if s := show(written); s != "" {
 		use += ": " + s
 	}

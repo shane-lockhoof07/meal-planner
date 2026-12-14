@@ -2,6 +2,7 @@
 package mealie
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +25,7 @@ type Client struct {
 }
 
 func New(baseURL string) *Client {
-	return &Client{base: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 30 * time.Second}}
+	return &Client{base: strings.TrimRight(baseURL, "/"), http: &http.Client{Timeout: 90 * time.Second}}
 }
 
 // Entry is one line of the meal plan. Without a RecipeID it is a note, e.g.
@@ -35,14 +36,34 @@ type Entry struct {
 	EndDate     string  `json:"endDate"`
 	Type        string  `json:"entryType"` // lunch, dinner, side...
 	Title       string  `json:"title"`
+	Text        string  `json:"text"`
 	RecipeID    string  `json:"recipeId"`
 	RecipeScale float64 `json:"recipeScale"`
+	GroupID     string  `json:"groupId,omitempty"`
+	UserID      string  `json:"userId,omitempty"`
 }
 
 type Recipe struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Ingredients []Ingredient `json:"recipeIngredient"`
+	ID           string       `json:"id"`
+	Slug         string       `json:"slug"`
+	Name         string       `json:"name"`
+	Servings     float64      `json:"recipeServings"`
+	TotalTime    string       `json:"totalTime"`
+	PrepTime     string       `json:"prepTime"`
+	PerformTime  string       `json:"performTime"`
+	TotalSeconds *int         `json:"totalTimeSeconds"`
+	Categories   []Organizer  `json:"recipeCategory"`
+	Tags         []Organizer  `json:"tags"`
+	UpdatedAt    string       `json:"updatedAt"`
+	Ingredients  []Ingredient `json:"recipeIngredient"`
+}
+
+// Organizer is a category or a tag.
+type Organizer struct {
+	ID      string `json:"id,omitempty"`
+	GroupID string `json:"groupId,omitempty"`
+	Name    string `json:"name"`
+	Slug    string `json:"slug"`
 }
 
 type Ingredient struct {
@@ -112,11 +133,175 @@ func (c *Client) Recipe(ctx context.Context, token, id string) (Recipe, error) {
 	return r, err
 }
 
+// Recipes lists every recipe, without ingredients.
+func (c *Client) Recipes(ctx context.Context, token string) ([]Recipe, error) {
+	var out []Recipe
+	for page := 1; page <= 50; page++ {
+		var r struct {
+			Items      []Recipe `json:"items"`
+			TotalPages int      `json:"total_pages"`
+		}
+		if err := c.get(ctx, token, fmt.Sprintf("/api/recipes?page=%d&perPage=100&orderBy=name&orderDirection=asc", page), &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r.Items...)
+		if page >= r.TotalPages {
+			break
+		}
+	}
+	return out, nil
+}
+
+// entryBody is what Mealie takes: a recipe, or a title, never an empty id.
+func entryBody(e Entry) map[string]any {
+	b := map[string]any{"date": e.Date, "entryType": e.Type, "title": e.Title, "text": e.Text, "recipeId": nil, "recipeScale": 1.0}
+	if e.RecipeID != "" {
+		b["recipeId"] = e.RecipeID
+	}
+	if e.RecipeScale > 0 {
+		b["recipeScale"] = e.RecipeScale
+	}
+	return b
+}
+
+func (c *Client) CreateEntry(ctx context.Context, token string, e Entry) (Entry, error) {
+	var out Entry
+	err := c.do(ctx, token, http.MethodPost, "/api/households/mealplans", entryBody(e), &out)
+	return out, err
+}
+
+// UpdateEntry saves an entry that was read with Plan.
+func (c *Client) UpdateEntry(ctx context.Context, token string, e Entry) (Entry, error) {
+	b := entryBody(e)
+	b["id"], b["groupId"], b["userId"] = e.ID, e.GroupID, e.UserID
+	var out Entry
+	err := c.do(ctx, token, http.MethodPut, fmt.Sprintf("/api/households/mealplans/%d", e.ID), b, &out)
+	return out, err
+}
+
+func (c *Client) DeleteEntry(ctx context.Context, token string, id int64) error {
+	return c.do(ctx, token, http.MethodDelete, fmt.Sprintf("/api/households/mealplans/%d", id), nil, nil)
+}
+
+// ImportURL has Mealie fetch a recipe from a web page; it returns the slug.
+func (c *Client) ImportURL(ctx context.Context, token, link string) (string, error) {
+	var slug string
+	err := c.do(ctx, token, http.MethodPost, "/api/recipes/create/url", map[string]any{"url": link, "includeTags": false, "includeCategories": true}, &slug)
+	return slug, err
+}
+
+func (c *Client) DeleteRecipe(ctx context.Context, token, slug string) error {
+	return c.do(ctx, token, http.MethodDelete, "/api/recipes/"+url.PathEscape(slug), nil, nil)
+}
+
+// PatchRecipe changes only the given fields.
+func (c *Client) PatchRecipe(ctx context.Context, token, slug string, fields map[string]any) error {
+	return c.do(ctx, token, http.MethodPatch, "/api/recipes/"+url.PathEscape(slug), fields, nil)
+}
+
+// Tag finds a tag by name, or makes it.
+func (c *Client) Tag(ctx context.Context, token, name string) (Organizer, error) {
+	var t Organizer
+	err := c.get(ctx, token, "/api/organizers/tags/slug/"+url.PathEscape(name), &t)
+	if err == nil && t.ID != "" {
+		return t, nil
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return t, err
+	}
+	err = c.do(ctx, token, http.MethodPost, "/api/organizers/tags", map[string]any{"name": name}, &t)
+	return t, err
+}
+
+// ParseIngredients splits the lines Mealie only has as text into amount, unit
+// and food, with Mealie's own parser. Lines it can't place stay as they are.
+// It returns how many it split.
+func (c *Client) ParseIngredients(ctx context.Context, token, slug string) (int, error) {
+	// As maps: whatever this client doesn't know about must survive.
+	var r struct {
+		Ingredients []map[string]any `json:"recipeIngredient"`
+	}
+	if err := c.get(ctx, token, "/api/recipes/"+url.PathEscape(slug), &r); err != nil {
+		return 0, err
+	}
+	var lines []string
+	var at []int
+	for i, in := range r.Ingredients {
+		if in["food"] != nil || in["referencedRecipe"] != nil {
+			continue
+		}
+		for _, k := range []string{"originalText", "note", "display"} {
+			if t, _ := in[k].(string); strings.TrimSpace(t) != "" {
+				lines, at = append(lines, strings.TrimSpace(t)), append(at, i)
+				break
+			}
+		}
+	}
+	if len(lines) == 0 {
+		return 0, nil
+	}
+	var parsed []struct {
+		Ingredient map[string]any `json:"ingredient"`
+	}
+	if err := c.do(ctx, token, http.MethodPost, "/api/parser/ingredients", map[string]any{"parser": "nlp", "ingredients": lines}, &parsed); err != nil {
+		return 0, err
+	}
+	if len(parsed) != len(lines) {
+		return 0, fmt.Errorf("mealie parsed %d of %d lines", len(parsed), len(lines))
+	}
+	n := 0
+	for k, p := range parsed {
+		food, _ := p.Ingredient["food"].(map[string]any)
+		name, _ := food["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		if unit, ok := p.Ingredient["unit"].(map[string]any); ok {
+			if id, _ := unit["id"].(string); id == "" {
+				continue // a unit Mealie doesn't have: probably misread
+			}
+		}
+		if id, _ := food["id"].(string); id == "" {
+			var made map[string]any
+			if err := c.do(ctx, token, http.MethodPost, "/api/foods", map[string]any{"name": name}, &made); err != nil {
+				continue
+			}
+			food = made
+		}
+		old := r.Ingredients[at[k]]
+		for _, f := range []string{"quantity", "unit", "note"} {
+			old[f] = p.Ingredient[f]
+		}
+		old["food"], old["originalText"], old["display"] = food, lines[k], ""
+		n++
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, c.PatchRecipe(ctx, token, slug, map[string]any{"recipeIngredient": r.Ingredients})
+}
+
 func (c *Client) get(ctx context.Context, token, path string, out any) error {
+	return c.do(ctx, token, http.MethodGet, path, nil, out)
+}
+
+func (c *Client) do(ctx context.Context, token, method, path string, in, out any) error {
 	short, _, _ := strings.Cut(path, "?")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
+	short = method + " " + short
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
@@ -136,6 +321,9 @@ func (c *Client) get(ctx context.Context, token, path string, out any) error {
 		return ErrNotFound
 	case resp.StatusCode >= 300:
 		return fmt.Errorf("mealie %s: HTTP %d", short, resp.StatusCode)
+	}
+	if out == nil {
+		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return fmt.Errorf("mealie %s: unreadable reply: %w", short, err)
