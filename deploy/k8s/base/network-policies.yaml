@@ -1,13 +1,12 @@
 # Deny everything, then allow exactly what the service needs:
 #
+#   you          -> meal-planner:8080 (the page, /api/today)
 #   meal-planner -> postgres:5432
 #                -> Vikunja (namespace vikunja, :3456)
 #                -> Mealie (namespace mealie, :9000)
-#                -> ntfy.sh (443)
+#                -> the internet (443): ntfy.sh, recipe feeds
+#                -> model-hub, if an overlay allows it
 #   db-backup job -> postgres:5432
-#
-# Nothing comes in: the kubelet's health checks come from the node itself,
-# which network policies always let through.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,6 +43,9 @@ spec:
   podSelector:
     matchLabels: { app: meal-planner }
   policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { protocol: TCP, port: 8080 }
   egress:
     - to:
         - podSelector: { matchLabels: { app: postgres } }
@@ -63,8 +65,8 @@ spec:
             matchLabels: { app: mealie }
       ports:
         - { protocol: TCP, port: 9000 }
-    # Notifications go to ntfy.sh: HTTPS to the internet, nothing
-    # on the home network or the cluster.
+    # Notifications and recipe feeds: HTTPS to the internet, nothing on the
+    # home network or the cluster.
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

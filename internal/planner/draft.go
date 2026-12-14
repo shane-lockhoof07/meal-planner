@@ -94,7 +94,8 @@ func (p *Planner) library(ctx context.Context, token string) ([]plan.Recipe, err
 	}
 	var out []plan.Recipe
 	for _, r := range all {
-		if state[r.ID] == "rejected" {
+		// Taking the tag off in Mealie gives a refused recipe another chance.
+		if state[r.ID] == "rejected" && tagged(r) {
 			continue
 		}
 		full, err := p.recipe(ctx, token, r.ID, r.UpdatedAt)
@@ -109,6 +110,15 @@ func (p *Planner) library(ctx context.Context, token string) ([]plan.Recipe, err
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+func tagged(r mealie.Recipe) bool {
+	for _, t := range r.Tags {
+		if strings.EqualFold(t.Name, trialTag) {
+			return true
+		}
+	}
+	return false
 }
 
 type cached struct {

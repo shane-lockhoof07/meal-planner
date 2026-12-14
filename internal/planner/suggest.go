@@ -49,11 +49,27 @@ func (p *Planner) suggest(ctx context.Context, week string) error {
 	if err != nil {
 		return err
 	}
+	all, err := p.Mealie.Recipes(ctx, token)
+	if err != nil {
+		return err
+	}
+	exists := map[string]bool{}
+	for _, r := range all {
+		exists[r.ID] = true
+	}
 	onTrial := 0
 	for _, k := range known {
 		seen[k.URL] = true
-		if k.State == "offered" {
+		if k.State != "offered" {
+			continue
+		}
+		if exists[k.RecipeID] {
 			onTrial++
+			continue
+		}
+		k.State = "rejected" // someone deleted it from Mealie
+		if err := p.Store.SaveSuggestion(ctx, k); err != nil {
+			return err
 		}
 	}
 	want := min(st.MaxSuggestions, onTrialMax-onTrial)
@@ -126,7 +142,7 @@ func (p *Planner) try(ctx context.Context, token string, st plan.Settings, x pos
 	s := store.Suggestion{URL: x.Link, Title: x.Title, State: "skipped"}
 	slug, err := p.Mealie.ImportURL(ctx, token, x.Link)
 	if err != nil || slug == "" {
-		p.Log.Info("a recipe couldn't be imported", "url", x.Link)
+		p.Log.Info("a new recipe couldn't be imported; trying the next")
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}

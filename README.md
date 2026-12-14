@@ -3,18 +3,51 @@
 Plans a household's week of dinners around batch cooking, with recipes from
 [Mealie](https://mealie.io) and shared lists in [Vikunja](https://vikunja.io).
 
-> **Status: early.** It asks for requests and makes the grocery list from a plan you make
-> in Mealie. Making the plan itself comes next.
-
-| When | What | |
-|---|---|---|
-| Thu 17:00 | a notification asks for requests; it opens the shared list | works |
-| Thu night | next week (Sunday to Saturday) is drafted into Mealie | planned |
-| Fri | you change the plan in Mealie | |
-| Sat 01:00 | the groceries are put in Vikunja; a notification follows at 07:00 | works |
+| When | What |
+|---|---|
+| Thu 17:00 | a notification asks for requests; it opens the shared list |
+| Thu 23:00 | next week (Sunday to Saturday) is drafted into Mealie; a notification follows Friday at 07:00 |
+| Fri | you change what you like, on the planner's page or in Mealie |
+| Sat 01:00 | the groceries are put in Vikunja; a notification follows at 07:00 |
 
 Requests are ordinary tasks in a Vikunja project called "Meal requests"
-(`MEALS_REQUESTS_PROJECT`), shared with whoever eats.
+(`MEALS_REQUESTS_PROJECT`), shared with whoever eats: "tacos on Friday", "out on Tuesday",
+"use up the spinach". After the draft, each says what became of it; used ones are ticked.
+
+## The plan
+
+Nine meals a week are cooked. Dinners from Sunday to Thursday are made double, for lunch
+the next day; Saturday and Sunday lunch are their own recipes. Staples are cooked on Sunday
+(for Sunday to Tuesday) and Wednesday (to Friday), so nothing is eaten more than three days
+after it was cooked. "Cook ahead" lists what to make in one go.
+
+- Only main courses from your Mealie count; a category such as Dessert or Side Dish keeps a
+  recipe out. Start with nine or so. Until there are enough, meals repeat at most once and
+  the rest stay open.
+- The rules choose: not eaten lately, weekly targets ("fish>=2 dinners, red_meat<=1"),
+  what to prefer and avoid, time on weeknights, shared staples. All are soft. What a recipe
+  contains is guessed from its ingredients' names, so treat the targets as a guide, **not as
+  allergy or medical advice**.
+- With a model ([model-hub](https://github.com/shane-lockhoof07/model-hub)), it reads the
+  requests and picks from a shortlist. The rules check its answer and have the last word.
+  If it isn't there by 05:00, the rules do it alone.
+- What you put in the plan, or changed in it, stays. Only the planner's own untouched
+  entries are replaced by a new draft.
+
+**New recipes.** Give it recipe sites' RSS feeds and a number a week, and it has Mealie
+import the best-fitting new posts, tagged `suggested` and marked "New". Leave one in the
+plan and it's kept; swap it out and it isn't planned again (unless you take the tag off in
+Mealie). Nothing is made up by a model.
+
+## The page
+
+The week with each meal's time and reason, swapping (ranked by what fits), cook-ahead
+lists, targets, requests, a button to update the groceries, and the settings. Give each
+person a password with `meal-planner password <name>`. Signing in needs HTTPS, for instance
+Tailscale Serve; don't put it on the public internet.
+
+For Home Assistant and the like, `GET /api/today` gives the week, tonight's dinner and the
+number of open groceries, with a read-only token: see [docs/home-assistant.md](docs/home-assistant.md).
 
 ## The grocery list
 
@@ -30,7 +63,7 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 - A line Mealie hasn't split into amount and food is copied as it is, at the end. Use
   "Parse" in Mealie's recipe editor to fix those.
 
-`meal-planner groceries` does it now, for instance after changing the plan;
+The page's button or `meal-planner groceries` does it now, for instance after changing the plan;
 `--dry-run` only shows the list. It follows the plan, but leaves alone anything you
 added, edited, ticked or deleted.
 
@@ -54,10 +87,13 @@ Or on Kubernetes (built for a single-node k3s): `deploy/k8s/base`, with the Secr
 
 ```sh
 meal-planner vikunja-token      # asked for, hidden; checked, then stored sealed
-meal-planner mealie-token       # the same, for the grocery list
+meal-planner mealie-token       # the same; turns on the plan and the grocery list
 meal-planner person-add alex
 meal-planner ntfy-topic alex    # subscribe to it in the ntfy app; shown once
 meal-planner ntfy-test alex
+meal-planner password alex      # for the page
+meal-planner model-hub-token    # only with model-hub
+meal-planner plan               # optional: draft next week now
 meal-planner status
 ```
 

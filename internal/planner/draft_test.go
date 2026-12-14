@@ -124,7 +124,9 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.recipes[last] = x
 		}
 		reply(x)
-	case strings.HasPrefix(path, "/api/organizers/tags"):
+	case path == "/api/organizers/tags" && r.Method == http.MethodGet:
+		reply(map[string]any{"items": []mealie.Organizer{}})
+	case path == "/api/organizers/tags":
 		reply(mealie.Organizer{ID: "t1", Name: "suggested", Slug: "suggested"})
 	// ---- Vikunja
 	case strings.HasSuffix(path, "/projects"):
@@ -511,6 +513,9 @@ func TestSuggestions(t *testing.T) {
 	if err := f.p.Store.SaveSuggestion(ctx, store.Suggestion{URL: h.url + "/good", Title: "x", RecipeID: "good", Slug: "good", State: "offered"}); err != nil {
 		t.Fatal(err)
 	}
+	good := h.recipes["good"]
+	good.Tags = []mealie.Organizer{{Name: "suggested"}}
+	h.recipes["good"] = good
 	if err := f.p.SetMeal(ctx, testWeek, slot, "Omelette", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -522,5 +527,13 @@ func TestSuggestions(t *testing.T) {
 		if c.ID == "good" {
 			t.Error("a refused recipe is offered again")
 		}
+	}
+	// One deleted in Mealie doesn't count as on trial for ever.
+	if err := f.p.Store.SaveSuggestion(ctx, store.Suggestion{URL: h.url + "/good", Title: "x", RecipeID: "good", Slug: "good", State: "offered"}); err != nil {
+		t.Fatal(err)
+	}
+	delete(h.recipes, "good")
+	if err := f.p.suggest(ctx, testWeek); err != nil || state() != "rejected" {
+		t.Error(err, state())
 	}
 }

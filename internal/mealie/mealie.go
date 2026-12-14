@@ -199,17 +199,22 @@ func (c *Client) PatchRecipe(ctx context.Context, token, slug string, fields map
 	return c.do(ctx, token, http.MethodPatch, "/api/recipes/"+url.PathEscape(slug), fields, nil)
 }
 
-// Tag finds a tag by name, or makes it.
+// Tag finds a tag by name, or makes it. (Asking for one by its slug gives a
+// 500 when it doesn't exist, so the list it is.)
 func (c *Client) Tag(ctx context.Context, token, name string) (Organizer, error) {
+	var all struct {
+		Items []Organizer `json:"items"`
+	}
+	if err := c.get(ctx, token, "/api/organizers/tags?page=1&perPage=-1", &all); err != nil {
+		return Organizer{}, err
+	}
+	for _, t := range all.Items {
+		if strings.EqualFold(t.Name, name) {
+			return t, nil
+		}
+	}
 	var t Organizer
-	err := c.get(ctx, token, "/api/organizers/tags/slug/"+url.PathEscape(name), &t)
-	if err == nil && t.ID != "" {
-		return t, nil
-	}
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return t, err
-	}
-	err = c.do(ctx, token, http.MethodPost, "/api/organizers/tags", map[string]any{"name": name}, &t)
+	err := c.do(ctx, token, http.MethodPost, "/api/organizers/tags", map[string]any{"name": name}, &t)
 	return t, err
 }
 
@@ -287,6 +292,9 @@ func (c *Client) get(ctx context.Context, token, path string, out any) error {
 
 func (c *Client) do(ctx context.Context, token, method, path string, in, out any) error {
 	short, _, _ := strings.Cut(path, "?")
+	if rest, ok := strings.CutPrefix(short, "/api/recipes/"); ok && !strings.HasPrefix(rest, "create/") {
+		short = "/api/recipes/…" // errors are logged, and what people eat isn't
+	}
 	short = method + " " + short
 	var body io.Reader
 	if in != nil {

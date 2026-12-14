@@ -1,0 +1,81 @@
+# Home Assistant
+
+Make a read-only token; it's shown once:
+
+```sh
+meal-planner ha-token
+```
+
+In `secrets.yaml`, with the word Bearer:
+
+```yaml
+meal_planner_auth: "Bearer <the token>"
+```
+
+In `configuration.yaml`, with the planner's address, then restart Home Assistant (a
+new `rest:` section isn't picked up by a quick reload):
+
+```yaml
+rest:
+  - resource: http://HOST:PORT/api/today
+    scan_interval: 900
+    timeout: 60
+    headers:
+      Authorization: !secret meal_planner_auth
+    sensor:
+      - name: Dinner Tonight
+        unique_id: meal_planner_dinner
+        icon: mdi:silverware-fork-knife
+        value_template: "{{ value_json.dinner[:250] }}"
+        json_attributes:
+          - dinner_minutes
+          - cook_ahead
+          - week
+      - name: Lunch Today
+        unique_id: meal_planner_lunch
+        icon: mdi:food-takeout-box
+        value_template: "{{ value_json.lunch[:250] }}"
+      - name: Dinner Tomorrow
+        unique_id: meal_planner_tomorrow
+        icon: mdi:silverware-fork-knife
+        value_template: "{{ value_json.tomorrow_dinner[:250] }}"
+      - name: Groceries Open
+        unique_id: meal_planner_groceries
+        icon: mdi:cart
+        state_class: measurement
+        value_template: "{{ value_json.groceries_open }}"
+    binary_sensor:
+      - name: Next Week Planned
+        unique_id: meal_planner_next_week
+        icon: mdi:calendar-check
+        value_template: "{{ value_json.next_week_planned }}"
+```
+
+A dashboard card (Add card, Manual):
+
+```yaml
+type: markdown
+title: Meals
+content: |
+  **Tonight:** {{ states('sensor.dinner_tonight') }}
+  {%- set m = state_attr('sensor.dinner_tonight', 'dinner_minutes') %}{% if m %} ({{ m }} min){% endif %}
+
+  **Tomorrow:** {{ states('sensor.dinner_tomorrow') }}
+
+  {% for s in state_attr('sensor.dinner_tonight', 'cook_ahead') or [] %}
+  {%- if loop.first %}**Cook ahead today**
+  {% endif %}
+  - {{ s }}
+  {%- endfor %}
+
+  | | Lunch | Dinner |
+  |---|---|---|
+  {% for d in state_attr('sensor.dinner_tonight', 'week') or [] -%}
+  | {{ d.day[:3] }} | {{ (d.lunch or {}).name | default('') }} | {{ (d.dinner or {}).name | default('') }} |
+  {% endfor %}
+  {{ states('sensor.groceries_open') }} groceries open
+```
+
+The token can only read. It travels in the clear over plain `http`, so use that on your own
+network only. The grocery list itself can be shown with Vikunja's CalDAV and Home
+Assistant's CalDAV integration.

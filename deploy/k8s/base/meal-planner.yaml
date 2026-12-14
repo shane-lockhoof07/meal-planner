@@ -1,9 +1,22 @@
-# The service. It has no page yet, only a health endpoint for the kubelet.
+# The service: the weekly steps, the page and /api/today. Signing in to the page
+# needs HTTPS, so put a proxy with a certificate in front (Tailscale Serve, an
+# ingress). Keep it off the public internet.
 #
 # Secret meal-planner-app (deploy/k8s/secrets.example.yaml):
 #   MEALS_DATABASE_URL, MEALS_MASTER_KEYS
 #
 # The image: an overlay or deploy script puts a release in place of :latest.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: meal-planner
+spec:
+  type: ClusterIP
+  selector: { app: meal-planner }
+  ports:
+    - { port: 80, targetPort: 8080 }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -43,7 +56,7 @@ spec:
           image: ghcr.io/shane-lockhoof07/meal-planner:latest
           args: ["serve"]
           ports:
-            - { name: health, containerPort: 8080 }
+            - { name: web, containerPort: 8080 }
           envFrom:
             - secretRef: { name: meal-planner-app }
           env:
@@ -55,10 +68,10 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
           readinessProbe:
-            httpGet: { path: /healthz, port: health }
+            httpGet: { path: /healthz, port: web }
             periodSeconds: 10
           livenessProbe:
-            httpGet: { path: /healthz, port: health }
+            httpGet: { path: /healthz, port: web }
             initialDelaySeconds: 20
             periodSeconds: 30
             failureThreshold: 5

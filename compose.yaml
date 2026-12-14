@@ -34,7 +34,20 @@ services:
       MEALS_VIKUNJA_URL: ${MEALS_VIKUNJA_URL:?set MEALS_VIKUNJA_URL in .env}
       MEALS_VIKUNJA_LINK: ${MEALS_VIKUNJA_LINK:-}
       MEALS_MEALIE_URL: ${MEALS_MEALIE_URL:-}
+      MEALS_WEB_LINK: ${MEALS_WEB_LINK:-}
+      MEALS_MEALIE_LINK: ${MEALS_MEALIE_LINK:-}
+      MEALS_MODELHUB_URL: ${MEALS_MODELHUB_URL:-}
+      MEALS_MODEL: ${MEALS_MODEL:-}
+      MEALS_SERVINGS: ${MEALS_SERVINGS:-}
+      MEALS_TARGETS: ${MEALS_TARGETS:-}
+      MEALS_PREFER: ${MEALS_PREFER:-}
+      MEALS_AVOID: ${MEALS_AVOID:-}
+      MEALS_MAX_SUGGESTIONS: ${MEALS_MAX_SUGGESTIONS:-}
+      MEALS_FEEDS: ${MEALS_FEEDS:-}
       TZ: ${TZ:-UTC}
+    # The page. Signing in needs HTTPS: put a proxy with a certificate in front.
+    # (On this machine itself, http://localhost works in most browsers.)
+    ports: ["127.0.0.1:${MEALS_PORT:-8090}:8080"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
       postgres: { condition: service_healthy }
