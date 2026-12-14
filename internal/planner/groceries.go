@@ -1,0 +1,291 @@
+package planner
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html"
+	"regexp"
+	"strings"
+	"time"
+
+	"meal-planner/internal/grocery"
+	"meal-planner/internal/mealie"
+	"meal-planner/internal/schedule"
+	"meal-planner/internal/store"
+	"meal-planner/internal/vikunja"
+)
+
+const (
+	groceriesWindow = 11 * time.Hour // started at 01:00, it keeps trying until noon
+	noticeWindow    = 5 * time.Hour
+	retryAfter      = 10 * time.Minute
+	dateOnly        = "2006-01-02"
+)
+
+// Result counts what a run did to the list.
+type Result struct {
+	Items                                int // what the week needs
+	Created, Updated, Removed, LeftAlone int
+}
+
+// groceries makes the list when it's due, once a week.
+func (p *Planner) groceries(ctx context.Context, now time.Time) error {
+	at, due := p.GroceriesAt.Due(now, groceriesWindow)
+	if !due || now.Before(p.groceriesNext) {
+		return nil
+	}
+	if on, err := p.connected(ctx, "mealie"); err != nil || !on {
+		return err
+	}
+	week := schedule.Week(at)
+	if _, done, err := p.Store.Run(ctx, "groceries", week); err != nil || done {
+		return err
+	}
+	res, err := p.MakeGroceries(ctx, week)
+	if err != nil {
+		p.groceriesNext = now.Add(retryAfter)
+		return fmt.Errorf("groceries: %w", err)
+	}
+	p.Log.Info("groceries done", "week", week, "items", res.Items, "created", res.Created,
+		"updated", res.Updated, "removed", res.Removed, "left_alone", res.LeftAlone)
+	return p.Store.FinishRun(ctx, "groceries", week, res.Items)
+}
+
+// groceriesNotice says in the morning how it went. After a failure, a later
+// success is still announced.
+func (p *Planner) groceriesNotice(ctx context.Context, now time.Time) error {
+	at, due := p.GroceriesNoticeAt.Due(now, noticeWindow)
+	if !due {
+		return nil
+	}
+	if on, err := p.connected(ctx, "mealie"); err != nil || !on {
+		return err
+	}
+	week := schedule.Week(at)
+	items, done, err := p.Store.Run(ctx, "groceries", week)
+	if err != nil {
+		return err
+	}
+	if !done {
+		return p.notifyAll(ctx, "groceries-failed", week, "The grocery list isn't ready",
+			"Something went wrong overnight. It keeps trying until noon.", p.VikunjaLink)
+	}
+	waiting, err := p.Store.Waiting(ctx, "groceries", week)
+	if err != nil || len(waiting) == 0 {
+		return err
+	}
+	if items == 0 {
+		return p.notifyAll(ctx, "groceries", week, "No grocery list this week", "Next week's plan has no recipes in it.", "")
+	}
+	link := p.VikunjaLink
+	if _, proj, err := p.project(ctx, p.GroceriesProject); err == nil && link != "" {
+		link = p.projectLink(proj.ID)
+	}
+	return p.notifyAll(ctx, "groceries", week, "The grocery list is ready", fmt.Sprintf("%d items for next week.", items), link)
+}
+
+// GroceryList works out the week's list without writing it anywhere.
+func (p *Planner) GroceryList(ctx context.Context, week string) ([]grocery.Item, error) {
+	start, err := time.Parse(dateOnly, week)
+	if err != nil {
+		return nil, err
+	}
+	if p.Mealie == nil {
+		return nil, errors.New("MEALS_MEALIE_URL is not set")
+	}
+	token, err := p.token(ctx, "mealie")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := p.Mealie.Plan(ctx, token, week, start.AddDate(0, 0, 6).Format(dateOnly))
+	if err != nil {
+		return nil, err
+	}
+	recipes := map[string]mealie.Recipe{}
+	var meals []grocery.Meal
+	for _, e := range entries {
+		if e.RecipeID == "" {
+			continue // a note: leftovers, eating out
+		}
+		day, err := time.Parse(dateOnly, e.Date)
+		if err != nil {
+			return nil, fmt.Errorf("plan entry %d: %w", e.ID, err)
+		}
+		if day.Before(start) {
+			day = start // an entry for "any day this week"
+		}
+		scale := e.RecipeScale
+		if scale <= 0 {
+			scale = 1
+		}
+		m := grocery.Meal{Date: day, Type: e.Type, Scale: scale}
+		if err := p.expand(ctx, token, recipes, &meals, m, e.RecipeID, 0); err != nil {
+			return nil, err
+		}
+	}
+	return grocery.Build(start, meals), nil
+}
+
+// expand adds a recipe, and any recipes it uses as ingredients.
+func (p *Planner) expand(ctx context.Context, token string, seen map[string]mealie.Recipe, meals *[]grocery.Meal,
+	m grocery.Meal, id string, depth int) error {
+	if depth > 4 {
+		return errors.New("recipes use each other in a loop")
+	}
+	r, ok := seen[id]
+	if !ok {
+		var err error
+		if r, err = p.Mealie.Recipe(ctx, token, id); err != nil {
+			return err
+		}
+		seen[id] = r
+	}
+	m.Recipe, m.Lines = r.Name, nil
+	for _, in := range r.Ingredients {
+		if in.Referenced == nil || in.Referenced.ID == "" {
+			m.Lines = append(m.Lines, in)
+			continue
+		}
+		sub := m
+		if in.Quantity != nil && *in.Quantity > 0 {
+			sub.Scale *= *in.Quantity
+		}
+		if err := p.expand(ctx, token, seen, meals, sub, in.Referenced.ID, depth+1); err != nil {
+			return err
+		}
+	}
+	*meals = append(*meals, m)
+	return nil
+}
+
+// MakeGroceries brings the list in line with the plan. It only ever changes
+// tasks it made and nobody has touched since: ticked, edited, deleted and
+// hand-added items stay as people left them.
+func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error) {
+	var res Result
+	want, err := p.GroceryList(ctx, week)
+	if err != nil {
+		return res, err
+	}
+	token, proj, err := p.project(ctx, p.GroceriesProject)
+	if err != nil {
+		return res, err
+	}
+	made, err := p.Store.GroceryItems(ctx, week)
+	if err != nil {
+		return res, err
+	}
+	res.Items = len(want)
+	wanted := map[string]bool{}
+	var orphans map[string]int64
+	for _, it := range want {
+		wanted[it.Key] = true
+		mark := fingerprint(it.Title, it.HTML)
+		g, exists := made[it.Key]
+		if !exists {
+			if orphans == nil {
+				if orphans, err = p.orphans(ctx, token, proj.ID); err != nil {
+					return res, err
+				}
+			}
+			id, found := orphans[mark]
+			if !found {
+				t, err := p.Vikunja.CreateTaskFields(ctx, token, proj.ID, map[string]any{"title": it.Title, "description": it.HTML})
+				if err != nil {
+					return res, err
+				}
+				id = t.ID
+			}
+			if err := p.Store.SaveGroceryItem(ctx, week, store.GroceryItem{Key: it.Key, TaskID: id, Written: mark}); err != nil {
+				return res, err
+			}
+			res.Created++
+			continue
+		}
+		raw, mine, err := p.untouched(ctx, token, g)
+		if err != nil {
+			return res, err
+		}
+		if !mine {
+			res.LeftAlone++
+			continue
+		}
+		if g.Written == mark {
+			continue
+		}
+		raw["title"], raw["description"] = it.Title, it.HTML
+		if _, err := p.Vikunja.UpdateTask(ctx, token, g.TaskID, raw); err != nil {
+			return res, err
+		}
+		if err := p.Store.SaveGroceryItem(ctx, week, store.GroceryItem{Key: it.Key, TaskID: g.TaskID, Written: mark}); err != nil {
+			return res, err
+		}
+		res.Updated++
+	}
+	for key, g := range made {
+		if wanted[key] {
+			continue
+		}
+		_, mine, err := p.untouched(ctx, token, g)
+		if err != nil {
+			return res, err
+		}
+		if !mine {
+			res.LeftAlone++
+			continue
+		}
+		if err := p.Vikunja.DeleteTask(ctx, token, g.TaskID); err != nil && !errors.Is(err, vikunja.ErrNotFound) {
+			return res, err
+		}
+		if err := p.Store.ForgetGroceryItem(ctx, week, key); err != nil {
+			return res, err
+		}
+		res.Removed++
+	}
+	return res, nil
+}
+
+// orphans finds open tasks that aren't on record, by fingerprint. A task whose
+// creation was never recorded (a crash, a lost reply) is picked up again
+// instead of being made twice.
+func (p *Planner) orphans(ctx context.Context, token string, projectID int64) (map[string]int64, error) {
+	open, err := p.Vikunja.OpenTasks(ctx, token, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, t := range open {
+		known, err := p.Store.GroceryTaskKnown(ctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !known {
+			out[fingerprint(t.Title, t.Description)] = t.ID
+		}
+	}
+	return out, nil
+}
+
+// untouched reads a task and reports whether it's still as this service wrote it.
+func (p *Planner) untouched(ctx context.Context, token string, g store.GroceryItem) (map[string]any, bool, error) {
+	t, raw, err := p.Vikunja.GetTask(ctx, token, g.TaskID)
+	if errors.Is(err, vikunja.ErrNotFound) {
+		return nil, false, nil // deleted by someone: don't bring it back
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return raw, !t.Done && fingerprint(t.Title, t.Description) == g.Written, nil
+}
+
+var tags = regexp.MustCompile(`<[^>]*>`)
+
+// fingerprint identifies a task's text, whatever markup an editor puts around it.
+func fingerprint(title, descHTML string) string {
+	text := html.UnescapeString(tags.ReplaceAllString(descHTML, " "))
+	sum := sha256.Sum256([]byte(strings.TrimSpace(title) + "\n" + strings.Join(strings.Fields(text), " ")))
+	return hex.EncodeToString(sum[:])
+}

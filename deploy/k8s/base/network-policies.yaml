@@ -2,6 +2,7 @@
 #
 #   meal-planner -> postgres:5432
 #                -> Vikunja (namespace vikunja, :3456)
+#                -> Mealie (namespace mealie, :9000)
 #                -> ntfy.sh (443)
 #   db-backup job -> postgres:5432
 #
@@ -55,6 +56,13 @@ spec:
             matchLabels: { app: vikunja }
       ports:
         - { protocol: TCP, port: 3456 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: mealie }
+          podSelector:
+            matchLabels: { app: mealie }
+      ports:
+        - { protocol: TCP, port: 9000 }
     # Notifications go to ntfy.sh: HTTPS to the internet, nothing
     # on the home network or the cluster.
     - to:

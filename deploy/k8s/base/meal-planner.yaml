@@ -48,6 +48,7 @@ spec:
             - secretRef: { name: meal-planner-app }
           env:
             - { name: MEALS_VIKUNJA_URL, value: "http://vikunja.vikunja.svc.cluster.local:3456" }
+            - { name: MEALS_MEALIE_URL, value: "http://mealie.mealie.svc.cluster.local:9000" }
             - { name: TZ, value: America/Denver }
           securityContext:
             allowPrivilegeEscalation: false

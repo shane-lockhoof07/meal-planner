@@ -141,6 +141,6 @@ func ResetForTests(ctx context.Context, s *Store) error {
 	if !strings.Contains(name, "test") && name != "ci" {
 		return errors.New("refusing to reset database " + name + ": not a test database")
 	}
-	_, err := s.db.ExecContext(ctx, `TRUNCATE people, connections, notices RESTART IDENTITY CASCADE`)
+	_, err := s.db.ExecContext(ctx, `TRUNCATE people, connections, notices, grocery_items, runs RESTART IDENTITY CASCADE`)
 	return err
 }

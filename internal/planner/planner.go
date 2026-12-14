@@ -1,4 +1,5 @@
-// Package planner runs the weekly steps. So far: the prompt for requests.
+// Package planner runs the weekly steps: the prompt for requests and the
+// grocery list.
 package planner
 
 import (
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"meal-planner/internal/crypto"
+	"meal-planner/internal/mealie"
 	"meal-planner/internal/notify"
 	"meal-planner/internal/schedule"
 	"meal-planner/internal/store"
@@ -23,12 +25,16 @@ type Planner struct {
 	Store   *store.Store
 	Keys    *crypto.Keyring
 	Vikunja *vikunja.Client
+	Mealie  *mealie.Client // nil: MEALS_MEALIE_URL isn't set
 	Ntfy    *notify.Ntfy
 	Log     *slog.Logger
 
-	PromptAt        schedule.Slot
-	RequestsProject string // title of the shared Vikunja project
-	VikunjaLink     string // Vikunja as a phone reaches it; "" = notifications don't open anything
+	PromptAt, GroceriesAt, GroceriesNoticeAt schedule.Slot
+	// Titles of the shared Vikunja projects.
+	RequestsProject, GroceriesProject string
+	VikunjaLink                       string // Vikunja as a phone reaches it; "" = notifications don't open anything
+
+	groceriesNext time.Time // after a failure: not again before this
 }
 
 // TopicContext and ConnectionContext bind sealed values to their rows.
@@ -53,31 +59,42 @@ func (p *Planner) Run(ctx context.Context, every time.Duration) {
 
 // Tick does whatever is due now. Anything that fails is tried again next time.
 func (p *Planner) Tick(ctx context.Context, now time.Time) error {
+	var asked error
 	if at, due := p.PromptAt.Due(now, promptWindow); due {
-		return p.prompt(ctx, schedule.Week(at))
+		asked = p.prompt(ctx, schedule.Week(at))
 	}
-	return nil
+	return errors.Join(asked, p.groceries(ctx, now), p.groceriesNotice(ctx, now))
 }
 
 func (p *Planner) prompt(ctx context.Context, week string) error {
+	// Don't read the list every minute once everyone has been asked.
 	waiting, err := p.Store.Waiting(ctx, "requests", week)
 	if err != nil || len(waiting) == 0 {
 		return err
 	}
 	msg, link := p.PromptMessage(ctx)
+	return p.notifyAll(ctx, "requests", week, "Any meal requests for next week?", msg, link)
+}
+
+// notifyAll sends a notice to everyone who hasn't had it for this week.
+func (p *Planner) notifyAll(ctx context.Context, kind, week, title, msg, link string) error {
+	waiting, err := p.Store.Waiting(ctx, kind, week)
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for _, person := range waiting {
-		if err := p.Send(ctx, person, "Any meal requests for next week?", msg, link); err != nil {
+		if err := p.Send(ctx, person, title, msg, link); err != nil {
 			errs = append(errs, fmt.Errorf("person %d: %w", person.ID, err))
 			continue
 		}
-		// Sent is recorded after sending: a crash in between asks twice, which
+		// Recorded after sending: a crash in between sends it twice, which
 		// is better than never.
-		if err := p.Store.MarkSent(ctx, person.ID, "requests", week); err != nil {
+		if err := p.Store.MarkSent(ctx, person.ID, kind, week); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		p.Log.Info("asked for requests", "person", person.ID, "week", week)
+		p.Log.Info("notified", "kind", kind, "person", person.ID, "week", week)
 	}
 	return errors.Join(errs...)
 }
@@ -95,7 +112,7 @@ func (p *Planner) PromptMessage(ctx context.Context) (msg, link string) {
 		msg += fmt.Sprintf(" %d there so far.", n)
 	}
 	if p.VikunjaLink != "" {
-		link = fmt.Sprintf("%s/projects/%d", strings.TrimRight(p.VikunjaLink, "/"), proj.ID)
+		link = p.projectLink(proj.ID)
 	}
 	return msg, link
 }
@@ -112,29 +129,48 @@ func (p *Planner) Send(ctx context.Context, person store.Person, title, msg, lin
 	return p.Ntfy.Send(ctx, topic, title, msg, link)
 }
 
-// VikunjaToken is the household's token.
-func (p *Planner) VikunjaToken(ctx context.Context) (string, error) {
-	sealed, err := p.Store.Connection(ctx, "vikunja")
+func (p *Planner) projectLink(id int64) string {
+	return fmt.Sprintf("%s/projects/%d", strings.TrimRight(p.VikunjaLink, "/"), id)
+}
+
+// token is the household's token for a service.
+func (p *Planner) token(ctx context.Context, service string) (string, error) {
+	sealed, err := p.Store.Connection(ctx, service)
 	if errors.Is(err, store.ErrNotFound) {
-		return "", errors.New("no Vikunja token yet: run `meal-planner vikunja-token`")
+		return "", fmt.Errorf("no %s token yet: run `meal-planner %s-token`", service, service)
 	}
 	if err != nil {
 		return "", err
 	}
-	return p.Keys.Open(ConnectionContext("vikunja"), sealed)
+	return p.Keys.Open(ConnectionContext(service), sealed)
+}
+
+// connected reports whether a service has been set up.
+func (p *Planner) connected(ctx context.Context, service string) (bool, error) {
+	_, err := p.Store.Connection(ctx, service)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// project finds a Vikunja project by title, and the token to use with it.
+func (p *Planner) project(ctx context.Context, title string) (string, vikunja.Project, error) {
+	token, err := p.token(ctx, "vikunja")
+	if err != nil {
+		return "", vikunja.Project{}, err
+	}
+	all, err := p.Vikunja.Projects(ctx, token)
+	if err != nil {
+		return "", vikunja.Project{}, err
+	}
+	proj, err := FindProject(all, title)
+	return token, proj, err
 }
 
 // Requests reads the open tasks of the shared requests project.
 func (p *Planner) Requests(ctx context.Context) (vikunja.Project, []vikunja.Task, error) {
-	token, err := p.VikunjaToken(ctx)
-	if err != nil {
-		return vikunja.Project{}, nil, err
-	}
-	projects, err := p.Vikunja.Projects(ctx, token)
-	if err != nil {
-		return vikunja.Project{}, nil, err
-	}
-	proj, err := FindProject(projects, p.RequestsProject)
+	token, proj, err := p.project(ctx, p.RequestsProject)
 	if err != nil {
 		return proj, nil, err
 	}

@@ -89,6 +89,11 @@ func (c *Client) UpdateTask(ctx context.Context, token string, id int64, task ma
 	return t, err
 }
 
+// DeleteTask removes a task.
+func (c *Client) DeleteTask(ctx context.Context, token string, id int64) error {
+	return c.do(ctx, token, http.MethodDelete, fmt.Sprintf("/api/v1/tasks/%d", id), nil, nil)
+}
+
 // Comment adds a comment (HTML) to a task.
 func (c *Client) Comment(ctx context.Context, token string, taskID int64, html string) error {
 	return c.do(ctx, token, http.MethodPut, fmt.Sprintf("/api/v1/tasks/%d/comments", taskID), map[string]any{"comment": html}, nil)

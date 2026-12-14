@@ -7,7 +7,11 @@
 //	MEALS_VIKUNJA_URL       Vikunja's base URL as this service reaches it      (required)
 //	MEALS_VIKUNJA_LINK      Vikunja as your phone reaches it: what tapping a notification opens
 //	MEALS_REQUESTS_PROJECT  the shared Vikunja project with requests           (default "Meal requests")
+//	MEALS_MEALIE_URL        Mealie's base URL as this service reaches it       (for the grocery list)
+//	MEALS_GROCERIES_PROJECT the shared Vikunja project for groceries           (default "Groceries")
 //	MEALS_PROMPT_AT         when to ask for requests                           (default "Thu 17:00")
+//	MEALS_GROCERIES_AT      when to make the grocery list                      (default "Sat 01:00")
+//	MEALS_GROCERIES_NOTICE_AT  when to say how that went                       (default "Sat 07:00")
 //	MEALS_NTFY_URL          ntfy server                                        (default https://ntfy.sh)
 //	MEALS_ADDR              health endpoint                                    (default :8080)
 //	TZ                      the household's time zone                          (default: the system's)
@@ -29,6 +33,7 @@ import (
 	"golang.org/x/term"
 
 	"meal-planner/internal/crypto"
+	"meal-planner/internal/mealie"
 	"meal-planner/internal/notify"
 	"meal-planner/internal/planner"
 	"meal-planner/internal/schedule"
@@ -46,7 +51,10 @@ const usage = `meal-planner <command>
   version
 
   vikunja-token          save the household's Vikunja API token (asked for, hidden)
+  mealie-token           save the household's Mealie API token (asked for, hidden)
   requests               list the open requests
+  groceries [YYYY-MM-DD] make or update next week's grocery list now, or that of
+                         the week starting on that Sunday; --dry-run only shows it
   person-add <name>      someone who gets the notifications
   people                 who gets them
   ntfy-topic <name>      make a new private topic; shown once, to subscribe to
@@ -82,7 +90,8 @@ func main() {
 
 func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error {
 	commands := map[string]func(context.Context, *planner.Planner, []string) error{
-		"serve": serve, "vikunja-token": vikunjaToken, "requests": requests, "person-add": personAdd,
+		"serve": serve, "vikunja-token": vikunjaToken, "mealie-token": mealieToken,
+		"requests": requests, "groceries": groceries, "person-add": personAdd,
 		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status,
 	}
 	f, ok := commands[cmd]
@@ -112,14 +121,28 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 	if vkURL == "" {
 		return errors.New("MEALS_VIKUNJA_URL is not set")
 	}
-	at, err := schedule.Parse(env("MEALS_PROMPT_AT", "Thu 17:00"))
-	if err != nil {
-		return fmt.Errorf("MEALS_PROMPT_AT: %w", err)
-	}
-	return f(ctx, &planner.Planner{
+	p := &planner.Planner{
 		Store: st, Keys: keys, Vikunja: vikunja.New(vkURL), Ntfy: notify.New(env("MEALS_NTFY_URL", "https://ntfy.sh")), Log: log,
-		PromptAt: at, RequestsProject: env("MEALS_REQUESTS_PROJECT", "Meal requests"), VikunjaLink: os.Getenv("MEALS_VIKUNJA_LINK"),
-	}, args)
+		RequestsProject:  env("MEALS_REQUESTS_PROJECT", "Meal requests"),
+		GroceriesProject: env("MEALS_GROCERIES_PROJECT", "Groceries"),
+		VikunjaLink:      os.Getenv("MEALS_VIKUNJA_LINK"),
+	}
+	if u := os.Getenv("MEALS_MEALIE_URL"); u != "" {
+		p.Mealie = mealie.New(u)
+	}
+	for _, s := range []struct {
+		slot     *schedule.Slot
+		key, def string
+	}{
+		{&p.PromptAt, "MEALS_PROMPT_AT", "Thu 17:00"},
+		{&p.GroceriesAt, "MEALS_GROCERIES_AT", "Sat 01:00"},
+		{&p.GroceriesNoticeAt, "MEALS_GROCERIES_NOTICE_AT", "Sat 07:00"},
+	} {
+		if *s.slot, err = schedule.Parse(env(s.key, s.def)); err != nil {
+			return fmt.Errorf("%s: %w", s.key, err)
+		}
+	}
+	return f(ctx, p, args)
 }
 
 func serve(ctx context.Context, p *planner.Planner, _ []string) error {
@@ -174,6 +197,64 @@ func vikunjaToken(ctx context.Context, p *planner.Planner, _ []string) error {
 		return fmt.Errorf("but the requests can't be read yet: %w", err)
 	}
 	fmt.Printf("%q has %d open request(s).\n", p.RequestsProject, len(reqs))
+	return nil
+}
+
+func mealieToken(ctx context.Context, p *planner.Planner, _ []string) error {
+	if p.Mealie == nil {
+		return errors.New("MEALS_MEALIE_URL is not set")
+	}
+	token, err := readHidden("Mealie API token: ")
+	if err != nil {
+		return err
+	}
+	if token == "" {
+		return errors.New("nothing entered")
+	}
+	today := time.Now().Format("2006-01-02")
+	if _, err := p.Mealie.Plan(ctx, token, today, today); err != nil {
+		return err
+	}
+	sealed, err := p.Keys.Seal(planner.ConnectionContext("mealie"), token)
+	if err != nil {
+		return err
+	}
+	if err := p.Store.SetConnection(ctx, "mealie", sealed); err != nil {
+		return err
+	}
+	fmt.Println("Saved. The first grocery list:", p.GroceriesAt.Next(time.Now()).Format("Mon 2 Jan 15:04"))
+	return nil
+}
+
+func groceries(ctx context.Context, p *planner.Planner, args []string) error {
+	week, dry := schedule.Week(time.Now()), false
+	for _, a := range args {
+		if a == "--dry-run" {
+			dry = true
+			continue
+		}
+		if d, err := time.Parse("2006-01-02", a); err != nil || d.Weekday() != time.Sunday {
+			return fmt.Errorf("%q is not a Sunday like %s", a, week)
+		}
+		week = a
+	}
+	if dry {
+		items, err := p.GroceryList(ctx, week)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Week of %s: %d item(s). Nothing was written.\n", week, len(items))
+		for _, it := range items {
+			fmt.Println("  " + it.Title)
+		}
+		return nil
+	}
+	r, err := p.MakeGroceries(ctx, week)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Week of %s: %d item(s). Added %d, changed %d, removed %d, left %d alone (changed, ticked or deleted by someone).\n",
+		week, r.Items, r.Created, r.Updated, r.Removed, r.LeftAlone)
 	return nil
 }
 
@@ -279,6 +360,11 @@ func status(ctx context.Context, p *planner.Planner, _ []string) error {
 		fmt.Printf("requests        %v\n", err)
 	} else {
 		fmt.Printf("requests        %d open in %q\n", len(reqs), proj.Title)
+	}
+	if _, err := p.Store.Connection(ctx, "mealie"); err != nil {
+		fmt.Println("grocery list    off: run `meal-planner mealie-token`")
+	} else {
+		fmt.Printf("grocery list    %s\n", p.GroceriesAt.Next(time.Now()).Format("Mon 2 Jan 15:04 MST"))
 	}
 	fmt.Println()
 	return people(ctx, p, nil)

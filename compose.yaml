@@ -1,4 +1,4 @@
-# meal-planner and its Postgres on one machine. Vikunja is not included.
+# meal-planner and its Postgres on one machine. Vikunja and Mealie are not included.
 #
 #   cp .env.example .env            # fill it in
 #   docker compose up -d --build
@@ -33,6 +33,7 @@ services:
       MEALS_MASTER_KEYS: ${MEALS_MASTER_KEYS:?set MEALS_MASTER_KEYS in .env}
       MEALS_VIKUNJA_URL: ${MEALS_VIKUNJA_URL:?set MEALS_VIKUNJA_URL in .env}
       MEALS_VIKUNJA_LINK: ${MEALS_VIKUNJA_LINK:-}
+      MEALS_MEALIE_URL: ${MEALS_MEALIE_URL:-}
       TZ: ${TZ:-UTC}
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on:
