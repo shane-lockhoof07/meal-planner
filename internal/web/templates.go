@@ -64,9 +64,18 @@ func (h *Handler) render(w http.ResponseWriter, status int, name string, p page)
 		http.Error(w, "That page couldn't be made.", http.StatusInternalServerError)
 		return
 	}
+	out := b.Bytes()
+	if h.Prefix != "" {
+		// The templates write this page's own links as href="/..." and
+		// action="/..."; text from elsewhere is escaped, so its quotes
+		// can't look like that.
+		for _, a := range []string{`href="/`, `action="/`} {
+			out = bytes.ReplaceAll(out, []byte(a), []byte(a[:len(a)-1]+h.Prefix+"/"))
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write(b.Bytes())
+	_, _ = w.Write(out)
 }
 
 // The pages are plain HTML forms: no JavaScript, so the Content Security

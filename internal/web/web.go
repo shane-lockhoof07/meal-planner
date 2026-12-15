@@ -58,9 +58,13 @@ type Handler struct {
 	Planner    *planner.Planner
 	Log        *slog.Logger
 	Version    string
-	MealieLink string          // Mealie as a browser reaches it; "" = no links
-	Base       context.Context // ends with the service; drafts run under it
-	Now        func() time.Time
+	MealieLink string // Mealie as a browser reaches it; "" = no links
+	// Prefix is the path the page is served under, such as "/meal-planner"
+	// behind `tailscale serve --set-path`; "" = the root. Links and
+	// redirects get it; requests are taken with or without it.
+	Prefix string
+	Base   context.Context // ends with the service; drafts run under it
+	Now    func() time.Time
 
 	PerPerson, Global *Limiter // sign-in attempts
 
@@ -74,6 +78,32 @@ func New(st *store.Store, p *planner.Planner, log *slog.Logger) *Handler {
 	return &Handler{Store: st, Planner: p, Log: log, Base: context.Background(), Now: time.Now,
 		PerPerson: NewLimiter(5, time.Minute), Global: NewLimiter(20, 15*time.Second),
 		drafting: map[string]bool{}, failed: map[string]bool{}}
+}
+
+// Strip takes the prefix off a request's path when it's there, so the page
+// works both under the prefix and directly on its own port.
+func (h *Handler) Strip(next http.Handler) http.Handler {
+	if h.Prefix == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == h.Prefix {
+			http.Redirect(w, r, h.Prefix+"/", http.StatusMovedPermanently)
+			return
+		}
+		if rest, ok := strings.CutPrefix(r.URL.Path, h.Prefix+"/"); ok {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path, r2.URL.RawPath = "/"+rest, ""
+			next.ServeHTTP(w, r2)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// redirect sends the browser to a path of this page, under the prefix.
+func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, path string, code int) {
+	http.Redirect(w, r, h.Prefix+path, code)
 }
 
 // Wait returns once no draft started from the page is running.
@@ -153,7 +183,7 @@ func (h *Handler) auth(next handlerFunc) http.HandlerFunc {
 		}
 		if errors.Is(err, store.ErrNotFound) {
 			if r.Method == http.MethodGet {
-				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				h.redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
 			http.Error(w, "Signed out. Sign in again.", http.StatusUnauthorized)
@@ -264,7 +294,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	h.Log.Info("signed in", "person", p.ID)
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Expires: expires,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	h.redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request, s *session) {
@@ -272,7 +302,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request, s *session) {
 		h.Log.Error("signing out", "err", err)
 	}
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	h.redirect(w, r, "/login", http.StatusSeeOther)
 }
 
 // ---- the week
@@ -284,7 +314,7 @@ func (h *Handler) home(w http.ResponseWriter, r *http.Request, _ *session) {
 	if now.Weekday() >= time.Thursday {
 		week = schedule.Week(now)
 	}
-	http.Redirect(w, r, "/week/"+week, http.StatusSeeOther)
+	h.redirect(w, r, "/week/"+week, http.StatusSeeOther)
 }
 
 // start checks the week in the address: a Sunday, not too far away.
@@ -361,7 +391,7 @@ func (h *Handler) draft(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	h.mu.Unlock()
 	if running {
-		http.Redirect(w, r, "/week/"+start+"?m=busy", http.StatusSeeOther)
+		h.redirect(w, r, "/week/"+start+"?m=busy", http.StatusSeeOther)
 		return
 	}
 	h.wg.Add(1)
@@ -380,7 +410,7 @@ func (h *Handler) draft(w http.ResponseWriter, r *http.Request, s *session) {
 		}
 		h.mu.Unlock()
 	}()
-	http.Redirect(w, r, "/week/"+start, http.StatusSeeOther)
+	h.redirect(w, r, "/week/"+start, http.StatusSeeOther)
 }
 
 func (h *Handler) groceries(w http.ResponseWriter, r *http.Request, s *session) {
@@ -459,10 +489,10 @@ func (h *Handler) swap(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	if err := h.Planner.SetMeal(r.Context(), d.Format(dateOnly), slot, r.PostForm.Get("recipe"), title); err != nil {
 		h.Log.Error("changing a meal", "err", err)
-		http.Redirect(w, r, "/week/"+d.Format(dateOnly)+"/"+slot+"?e=swap", http.StatusSeeOther)
+		h.redirect(w, r, "/week/"+d.Format(dateOnly)+"/"+slot+"?e=swap", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/week/"+d.Format(dateOnly)+"?m=swapped", http.StatusSeeOther)
+	h.redirect(w, r, "/week/"+d.Format(dateOnly)+"?m=swapped", http.StatusSeeOther)
 }
 
 func (h *Handler) request(w http.ResponseWriter, r *http.Request, s *session) {
@@ -480,7 +510,7 @@ func (h *Handler) request(w http.ResponseWriter, r *http.Request, s *session) {
 		h.showWeek(w, r, s, week, http.StatusBadGateway, "", "The request couldn't be added to Vikunja.")
 		return
 	}
-	http.Redirect(w, r, "/week/"+week.Format(dateOnly)+"?m=asked", http.StatusSeeOther)
+	h.redirect(w, r, "/week/"+week.Format(dateOnly)+"?m=asked", http.StatusSeeOther)
 }
 
 // ---- settings
@@ -525,7 +555,7 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *sessio
 		h.render(w, http.StatusServiceUnavailable, "settings", p)
 		return
 	}
-	http.Redirect(w, r, "/settings?m=saved", http.StatusSeeOther)
+	h.redirect(w, r, "/settings?m=saved", http.StatusSeeOther)
 }
 
 func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
@@ -566,12 +596,12 @@ func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	token, expires := NewToken(), time.Now().Add(sessionLife)
 	if err := h.Store.CreateSession(r.Context(), HashToken(token), s.Person.ID, NewToken(), expires); err != nil {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		h.redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: token, Path: "/", Expires: expires,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, "/settings?m=password", http.StatusSeeOther)
+	h.redirect(w, r, "/settings?m=password", http.StatusSeeOther)
 }
 
 // ---- for other systems

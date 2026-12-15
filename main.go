@@ -16,7 +16,8 @@
 //	MEALS_DRAFT_NOTICE_AT   when to say how that went                          (default "Fri 07:00")
 //	MEALS_MODELHUB_URL      model-hub's queue, for a model's help with the plan ("" = by the rules alone)
 //	MEALS_MODEL             which of its models                                (default "gemma4:26b")
-//	MEALS_WEB_LINK          the planner's page as your phone reaches it, over HTTPS
+//	MEALS_WEB_LINK          the planner's page as your phone reaches it, over HTTPS; its path, if any,
+//	                        is where the page is served (https://host/meal-planner)
 //	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
 //	MEALS_NTFY_URL          ntfy server                                        (default https://ntfy.sh)
 //	MEALS_ADDR              the page, /api/today and /healthz                  (default :8080)
@@ -36,6 +37,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -211,8 +213,12 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 	site := web.New(p.Store, p, p.Log)
 	site.Version, site.MealieLink, site.Base = version, os.Getenv("MEALS_MEALIE_LINK"), ctx
 	site.Register(mux)
+	// The page's path comes from MEALS_WEB_LINK, e.g. https://host/meal-planner.
+	if u, err := url.Parse(p.WebLink); err == nil {
+		site.Prefix = strings.TrimRight(u.Path, "/")
+	}
 	// Writes are slow on purpose: a grocery list is many small calls.
-	srv := &http.Server{Addr: env("MEALS_ADDR", ":8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second,
+	srv := &http.Server{Addr: env("MEALS_ADDR", ":8080"), Handler: site.Strip(mux), ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: time.Minute}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
