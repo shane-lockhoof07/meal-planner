@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,11 +27,27 @@ type list struct {
 	foods  map[string]float64 // produce, in pieces
 	down   bool               // Mealie is down
 	writes int
+	calls  int // to Vikunja
+	limit  int // calls Vikunja takes before it refuses one; 0 = no limit
+	left   int
+
+	raw      bool // the recipe's ingredients are only text
+	noParser bool // Mealie can't split them
 }
 
 func (l *list) vikunja(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.calls++
+	if l.limit > 0 {
+		if l.left == 0 {
+			l.left = l.limit
+			w.Header().Set("X-Ratelimit-Reset", fmt.Sprint(time.Now().Unix()))
+			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+			return
+		}
+		l.left--
+	}
 	var id int64
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/projects"):
@@ -43,9 +61,15 @@ func (l *list) vikunja(w http.ResponseWriter, r *http.Request) {
 		l.tasks[l.next] = t
 		json.NewEncoder(w).Encode(t)
 	case r.URL.Path == "/api/v1/tasks":
+		ids := []int64{}
+		for id := range l.tasks {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		out := []any{}
-		for _, t := range l.tasks {
-			out = append(out, t)
+		for i := (page - 1) * 50; i < min(page*50, len(ids)); i++ {
+			out = append(out, l.tasks[ids[i]])
 		}
 		json.NewEncoder(w).Encode(out)
 	default:
@@ -85,12 +109,33 @@ func (l *list) mealie(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"items": items, "total_pages": 1})
 		return
 	}
+	if strings.HasSuffix(r.URL.Path, "/parser/ingredients") {
+		if l.noParser {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
+		var in struct{ Ingredients []string }
+		json.NewDecoder(r.Body).Decode(&in)
+		out := []any{}
+		for _, f := range in.Ingredients {
+			out = append(out, map[string]any{"ingredient": mealie.Ingredient{Food: &mealie.Food{ID: f, Name: f}}})
+		}
+		json.NewEncoder(w).Encode(out)
+		return
+	}
 	if !strings.HasSuffix(r.URL.Path, "/recipes/r") {
 		http.Error(w, "no", http.StatusNotFound)
 		return
 	}
-	rec := mealie.Recipe{ID: "r", Name: "Soup & bread"}
+	if r.Method == http.MethodPatch {
+		l.raw = false
+	}
+	rec := mealie.Recipe{ID: "r", Slug: "r", Name: "Soup & bread"}
 	for f, n := range l.foods {
+		if l.raw {
+			rec.Ingredients = append(rec.Ingredients, mealie.Ingredient{Note: f})
+			continue
+		}
 		rec.Ingredients = append(rec.Ingredients, mealie.Ingredient{Quantity: &n, Food: &mealie.Food{ID: f, Name: f}})
 	}
 	json.NewEncoder(w).Encode(rec)
@@ -189,6 +234,42 @@ func TestLostRecordIsNotADuplicate(t *testing.T) {
 	run(t, f)
 	if l.titles() != "2: Leek, 2 | Onion, 2" {
 		t.Fatal(l.titles())
+	}
+}
+
+// More items than Vikunja takes calls in a minute: the list still gets done,
+// and running it again doesn't read every task one by one.
+func TestLongListAndRateLimit(t *testing.T) {
+	f, l := withList(t)
+	for i := range 118 {
+		l.foods[fmt.Sprintf("food %d", i)] = 1
+	}
+	l.limit, l.left = 70, 70
+	if r := run(t, f); r != (Result{Items: 120, Created: 120}) || len(l.tasks) != 120 {
+		t.Fatalf("%+v, %d tasks", r, len(l.tasks))
+	}
+	l.limit, l.calls = 0, 0
+	if r := run(t, f); r != (Result{Items: 120}) || l.calls > 5 {
+		t.Fatalf("%+v in %d calls", r, l.calls)
+	}
+}
+
+func TestSplitsIngredientsFirst(t *testing.T) {
+	f, l := withList(t)
+	l.raw = true
+	if _, err := f.p.GroceryList(context.Background(), testWeek); err != nil || !l.raw {
+		t.Fatal("only showing the list changed the recipe:", err)
+	}
+	if run(t, f); l.raw || l.titles() != "2: Leek, 2 | Onion, 2" {
+		t.Fatalf("raw %v, %s", l.raw, l.titles())
+	}
+}
+
+func TestListWithoutSplitting(t *testing.T) {
+	f, l := withList(t)
+	l.raw, l.noParser = true, true
+	if r := run(t, f); r != (Result{Items: 2, Created: 2}) {
+		t.Fatalf("%+v", r)
 	}
 }
 

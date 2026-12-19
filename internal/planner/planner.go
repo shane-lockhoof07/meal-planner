@@ -46,7 +46,7 @@ type Planner struct {
 	draftNext, groceriesNext time.Time // after a failure: not again before this
 
 	drafting sync.Mutex // one draft at a time; it may wait hours for the model
-	busy     sync.Mutex // one change to a plan or list at a time; short
+	busy     sync.Mutex // one change to a plan or list at a time; a long list can take minutes
 	cacheMu  sync.Mutex
 	cache    map[string]cached
 }

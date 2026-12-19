@@ -624,7 +624,7 @@ func (p *Planner) staples(ctx context.Context, w *week, meals map[int]planMeal, 
 		if !ok || s.Batch != batch {
 			continue
 		}
-		if err := p.expand(ctx, w.token, map[string]mealie.Recipe{}, &list,
+		if err := p.expand(ctx, w.token, p.Mealie.Recipe, map[string]mealie.Recipe{}, &list,
 			grocery.Meal{Date: w.day.AddDate(0, 0, s.Day), Type: s.Meal, Scale: m.scale}, m.recipeID, 0); err != nil {
 			return nil, err
 		}

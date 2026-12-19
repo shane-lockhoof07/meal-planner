@@ -122,45 +122,85 @@ func (c *Client) OpenTasks(ctx context.Context, token string, projectID int64) (
 	return all, nil
 }
 
+type waitKey struct{}
+
+// WaitOutLimits makes calls with this context wait when Vikunja says there
+// were too many, rather than fail. For background work: it can take minutes.
+func WaitOutLimits(ctx context.Context) context.Context {
+	return context.WithValue(ctx, waitKey{}, true)
+}
+
+const maxWaits = 5 // per call
+
+// limitWait is how long until Vikunja takes calls again, going by its reply.
+func limitWait(h http.Header, now time.Time) time.Duration {
+	d := 30 * time.Second
+	if s, err := strconv.ParseInt(h.Get("X-Ratelimit-Reset"), 10, 64); err == nil {
+		d = time.Unix(s+1, 0).Sub(now) // it's in whole seconds
+	}
+	return min(max(d, time.Second), 65*time.Second)
+}
+
 func (c *Client) do(ctx context.Context, token, method, path string, in, out any) error {
-	var body io.Reader
+	var sent []byte
 	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
+		var err error
+		if sent, err = json.Marshal(in); err != nil {
 			return err
 		}
-		body = bytes.NewReader(b)
+	}
+	for waits := 0; ; waits++ {
+		wait, err := c.once(ctx, token, method, path, sent, out)
+		if wait == 0 || waits == maxWaits || ctx.Value(waitKey{}) == nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+// once makes one call. After a 429 it also says how long to wait; Vikunja
+// did nothing then, so the call can safely be made again.
+func (c *Client) once(ctx context.Context, token, method, path string, sent []byte, out any) (time.Duration, error) {
+	var body io.Reader
+	if sent != nil {
+		body = bytes.NewReader(sent)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
-	if in != nil {
+	if sent != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("vikunja %s %s: %w", method, pathOnly(path), err)
+		return 0, fmt.Errorf("vikunja %s %s: %w", method, pathOnly(path), err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return ErrUnauthorized
+		return 0, ErrUnauthorized
 	case resp.StatusCode == http.StatusNotFound:
-		return ErrNotFound
+		return 0, ErrNotFound
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return limitWait(resp.Header, time.Now()), fmt.Errorf("vikunja %s %s: HTTP 429: too many requests", method, pathOnly(path))
 	case resp.StatusCode >= 300:
-		return fmt.Errorf("vikunja %s %s: HTTP %d: %s", method, pathOnly(path), resp.StatusCode, snippet(raw))
+		return 0, fmt.Errorf("vikunja %s %s: HTTP %d: %s", method, pathOnly(path), resp.StatusCode, snippet(raw))
 	}
 	if out == nil {
-		return nil
+		return 0, nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("vikunja %s %s: unreadable reply: %w", method, pathOnly(path), err)
+		return 0, fmt.Errorf("vikunja %s %s: unreadable reply: %w", method, pathOnly(path), err)
 	}
-	return nil
+	return 0, nil
 }
 
 func pathOnly(p string) string {

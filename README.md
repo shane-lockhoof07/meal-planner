@@ -60,8 +60,9 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 - Items are in aisle order, by Mealie's food labels. Seasonings, oils, baking goods,
   small amounts of condiments and foods marked "on hand" in Mealie share one
   "Check at home" item.
-- A line Mealie hasn't split into amount and food is copied as it is, at the end. Use
-  "Parse" in Mealie's recipe editor to fix those.
+- Ingredient lines Mealie only has as text are split into amount and food first, with
+  Mealie's own parser; this changes the recipe in Mealie. It can misread some, so look
+  them over there. A line it can't split is copied as it is, at the end.
 
 The page's button or `meal-planner groceries` does it now, for instance after changing the plan;
 `--dry-run` only shows the list. It follows the plan, but leaves alone anything you
