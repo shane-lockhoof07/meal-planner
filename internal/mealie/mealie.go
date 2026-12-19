@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var (
@@ -218,6 +219,14 @@ func (c *Client) Tag(ctx context.Context, token, name string) (Organizer, error)
 	return t, err
 }
 
+// Unmarked takes the checkbox or bullet off the front of an ingredient line.
+// Some sites put one there, and the parser takes it for part of the food.
+func Unmarked(line string) string {
+	return strings.TrimLeftFunc(line, func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("▢□☐☑☒◻◽▫▪■•●○◦‣·*\uFE0E\uFE0F", r)
+	})
+}
+
 // ParseIngredients splits the lines Mealie only has as text into amount, unit
 // and food, with Mealie's own parser. Lines it can't place stay as they are.
 // It returns how many it split.
@@ -236,8 +245,9 @@ func (c *Client) ParseIngredients(ctx context.Context, token, slug string) (int,
 			continue
 		}
 		for _, k := range []string{"originalText", "note", "display"} {
-			if t, _ := in[k].(string); strings.TrimSpace(t) != "" {
-				lines, at = append(lines, strings.TrimSpace(t)), append(at, i)
+			t, _ := in[k].(string)
+			if t = strings.TrimSpace(Unmarked(t)); t != "" {
+				lines, at = append(lines, t), append(at, i)
 				break
 			}
 		}

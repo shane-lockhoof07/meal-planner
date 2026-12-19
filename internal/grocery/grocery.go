@@ -176,7 +176,7 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	use := m.Date.Format("Mon") + " " + m.Type + ", " + m.Recipe
 	if in.Food == nil || strings.TrimSpace(in.Food.Name) == "" {
 		// Mealie hasn't split this line into amount and food: copy it as it is.
-		text := first(in.Display, in.OriginalText, in.Note)
+		text := first(mealie.Unmarked(in.Display), mealie.Unmarked(in.OriginalText), mealie.Unmarked(in.Note))
 		if text == "" {
 			return
 		}
