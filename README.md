@@ -56,10 +56,14 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 
 - The same food is added up across recipes, with volumes and weights combined, and
   amounts are rounded up. Each item's description says which meals it's for.
+- Different names for the same food count as one ("jalapeño", "jalapeño pepper"; "scallion",
+  "green onion"); the description shows a recipe's own wording. The names it knows are in
+  [names.go](internal/grocery/names.go); for others, merge the two foods in Mealie.
 - Cooked amounts ("3 cups cooked rice") become what you buy, for common foods.
 - Items are in aisle order, by Mealie's food labels. Seasonings, oils, baking goods,
   small amounts of condiments and foods marked "on hand" in Mealie share one
-  "Check at home" item.
+  "Check at home" item. For foods without a label it goes by the name, for common ones.
+- Lemon and lime juice are bought as fruit.
 - Ingredient lines Mealie only has as text are split into amount and food first, with
   Mealie's own parser; this changes the recipe in Mealie. It can misread some, so look
   them over there. A line it can't split is copied as it is, at the end.

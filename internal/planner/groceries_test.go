@@ -15,6 +15,7 @@ import (
 
 	"meal-planner/internal/mealie"
 	"meal-planner/internal/schedule"
+	"meal-planner/internal/store"
 	"meal-planner/internal/vikunja"
 )
 
@@ -147,7 +148,7 @@ func (l *list) titles() string {
 		got[t["title"].(string)] = true
 	}
 	var out []string
-	for _, s := range []string{"Leek, 2", "Leek, 4", "My leek", "Onion, 2", "Onion, 6", "Potato, 2", "Milk"} {
+	for _, s := range []string{"Leeks, 2", "Leeks, 4", "My leek", "Onions, 2", "Onions, 6", "Potatoes, 2", "Milk"} {
 		if got[s] {
 			out = append(out, s)
 		}
@@ -193,7 +194,7 @@ func run(t *testing.T, f *fixture) Result {
 
 func TestRerunFollowsThePlan(t *testing.T) {
 	f, l := withList(t)
-	if r := run(t, f); r != (Result{Items: 2, Created: 2}) || l.titles() != "2: Leek, 2 | Onion, 2" {
+	if r := run(t, f); r != (Result{Items: 2, Created: 2}) || l.titles() != "2: Leeks, 2 | Onions, 2" {
 		t.Fatalf("%+v %s", r, l.titles())
 	}
 	before := l.writes
@@ -201,7 +202,7 @@ func TestRerunFollowsThePlan(t *testing.T) {
 		t.Fatalf("a second run wrote something: %+v", r)
 	}
 	l.foods = map[string]float64{"onion": 3, "potato": 1}
-	if r := run(t, f); r != (Result{Items: 2, Created: 1, Updated: 1, Removed: 1}) || l.titles() != "2: Onion, 6 | Potato, 2" {
+	if r := run(t, f); r != (Result{Items: 2, Created: 1, Updated: 1, Removed: 1}) || l.titles() != "2: Onions, 6 | Potatoes, 2" {
 		t.Fatalf("%+v %s", r, l.titles())
 	}
 }
@@ -211,16 +212,16 @@ func TestLeavesPeoplesChangesAlone(t *testing.T) {
 	l.foods["potato"] = 1
 	l.tasks[500] = map[string]any{"id": 500, "title": "Milk", "project_id": 8, "done": false}
 	run(t, f)
-	l.task("Leek, 2")["title"] = "My leek"             // edited
-	l.task("Onion, 2")["done"] = true                  // ticked
-	delete(l.tasks, l.task("Potato, 2")["id"].(int64)) // deleted
+	l.task("Leeks, 2")["title"] = "My leek"              // edited
+	l.task("Onions, 2")["done"] = true                   // ticked
+	delete(l.tasks, l.task("Potatoes, 2")["id"].(int64)) // deleted
 	l.foods = map[string]float64{"leek": 2, "onion": 3, "potato": 1}
-	if r := run(t, f); r != (Result{Items: 3, LeftAlone: 3}) || l.titles() != "3: My leek | Onion, 2 | Milk" {
+	if r := run(t, f); r != (Result{Items: 3, LeftAlone: 3}) || l.titles() != "3: My leek | Onions, 2 | Milk" {
 		t.Fatalf("%+v %s", r, l.titles())
 	}
 	// Nor are they removed when the plan no longer needs them.
 	l.foods = nil
-	if r := run(t, f); r.Removed != 0 || l.titles() != "3: My leek | Onion, 2 | Milk" {
+	if r := run(t, f); r.Removed != 0 || l.titles() != "3: My leek | Onions, 2 | Milk" {
 		t.Fatalf("%+v %s", r, l.titles())
 	}
 }
@@ -228,11 +229,11 @@ func TestLeavesPeoplesChangesAlone(t *testing.T) {
 func TestLostRecordIsNotADuplicate(t *testing.T) {
 	f, l := withList(t)
 	run(t, f)
-	if err := f.p.Store.ForgetGroceryItem(context.Background(), testWeek, "leek"); err != nil {
+	if err := f.p.Store.ForgetGroceryItem(context.Background(), testWeek, "food:leek"); err != nil {
 		t.Fatal(err)
 	}
 	run(t, f)
-	if l.titles() != "2: Leek, 2 | Onion, 2" {
+	if l.titles() != "2: Leeks, 2 | Onions, 2" {
 		t.Fatal(l.titles())
 	}
 }
@@ -260,7 +261,7 @@ func TestSplitsIngredientsFirst(t *testing.T) {
 	if _, err := f.p.GroceryList(context.Background(), testWeek); err != nil || !l.raw {
 		t.Fatal("only showing the list changed the recipe:", err)
 	}
-	if run(t, f); l.raw || l.titles() != "2: Leek, 2 | Onion, 2" {
+	if run(t, f); l.raw || l.titles() != "2: Leeks, 2 | Onions, 2" {
 		t.Fatalf("raw %v, %s", l.raw, l.titles())
 	}
 }
@@ -321,5 +322,35 @@ func TestEmptyPlan(t *testing.T) {
 	f.p.Tick(context.Background(), saturday(7, 0))
 	if len(l.tasks) != 0 || len(f.sent) != 2 || f.sent[0].title != "No grocery list this week" {
 		t.Fatalf("%v", f.sent)
+	}
+}
+
+// A list from when every food of Mealie's was its own item: its tasks are
+// added up too, unless someone has already been shopping with them.
+func TestMergesAnOlderList(t *testing.T) {
+	for _, ticked := range []bool{false, true} {
+		f, l := withList(t)
+		ctx := context.Background()
+		l.foods = map[string]float64{"jalapeño": 1, "jalapeño pepper": 1}
+		for id, food := range map[int64]string{101: "jalapeño", 102: "jalapeño pepper"} {
+			l.tasks[id] = map[string]any{"id": id, "title": food + ", 2", "description": "", "project_id": 8, "done": false}
+			if err := f.p.Store.SaveGroceryItem(ctx, testWeek, store.GroceryItem{Key: food, TaskID: id, Written: fingerprint(food+", 2", "")}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		l.tasks[101]["done"] = ticked
+		if ticked {
+			if r := run(t, f); r != (Result{Items: 1, LeftAlone: 1}) || len(l.tasks) != 2 || l.writes != 0 {
+				t.Fatalf("%+v %v", r, l.tasks)
+			}
+			continue
+		}
+		if r := run(t, f); r != (Result{Items: 1, Updated: 1, Removed: 1}) || len(l.tasks) != 1 || l.task("Jalapeños, 4") == nil {
+			t.Fatalf("%+v %v", r, l.tasks)
+		}
+		before := l.writes
+		if r := run(t, f); r != (Result{Items: 1}) || l.writes != before {
+			t.Fatalf("a second run wrote something: %+v", r)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,9 +23,11 @@ type Meal struct {
 	Lines  []mealie.Ingredient
 }
 
-// Item is one task on the list. Key stays the same from run to run.
+// Item is one task on the list. Key stays the same from run to run. Foods are
+// the keys it had when each of Mealie's foods was its own item.
 type Item struct {
 	Key, Title, HTML string
+	Foods            []string
 }
 
 type kind int
@@ -47,11 +50,16 @@ type line struct {
 	unparsed         bool
 	onHand           bool
 	amounts          []amount
-	uses             []string // "Sun dinner, Fish tacos: 1 lb"
-	freeze           bool
+	uses             []use
+	foods            []string
+	late             bool     // some of it is for Wednesday or later
 	cooked           bool     // some recipe wants it cooked already
 	days             []string // "Sun", "Mon"
 }
+
+// use is a meal it's for: "Sun dinner, Fish tacos: 1 lb", and what that
+// recipe calls the food.
+type use struct{ text, food string }
 
 const (
 	mlPerCup  = 236.588
@@ -104,11 +112,11 @@ func Build(week time.Time, meals []Meal) []Item {
 	tag := "<p>Week of " + week.Format("Jan 2") + "</p>"
 	var out []Item
 	for _, l := range buy {
-		h := list(l.uses)
-		if l.freeze {
+		h := list(l.meals())
+		if l.late && (l.aisle == "meat" || l.aisle == "seafood") {
 			h += "<p>Some of it is for Wednesday or later: freeze that part, and thaw it in the fridge the day before.</p>"
 		}
-		out = append(out, Item{Key: l.key, Title: l.title(), HTML: h + tag})
+		out = append(out, Item{Key: l.key, Title: l.title(), HTML: h + tag, Foods: l.foods})
 	}
 	if len(check) > 0 {
 		var names []string
@@ -173,52 +181,83 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	if scale <= 0 {
 		scale = 1
 	}
-	use := m.Date.Format("Mon") + " " + m.Type + ", " + m.Recipe
-	if in.Food == nil || strings.TrimSpace(in.Food.Name) == "" {
+	text := m.Date.Format("Mon") + " " + m.Type + ", " + m.Recipe
+	// Foods made by the parser may have the line's checkbox in their name.
+	if in.Food == nil || strings.TrimSpace(mealie.Unmarked(in.Food.Name)) == "" {
 		// Mealie hasn't split this line into amount and food: copy it as it is.
-		text := first(mealie.Unmarked(in.Display), mealie.Unmarked(in.OriginalText), mealie.Unmarked(in.Note))
-		if text == "" {
+		raw := first(mealie.Unmarked(in.Display), mealie.Unmarked(in.OriginalText), mealie.Unmarked(in.Note))
+		if raw == "" {
 			return
 		}
 		if scale != 1 {
-			text += " (×" + number(scale) + ")"
+			raw += " (×" + number(scale) + ")"
 		}
-		key := "text:" + strings.ToLower(text)
+		key := "text:" + strings.ToLower(raw)
 		l := lines[key]
 		if l == nil {
-			l = &line{key: key, name: text, unparsed: true}
+			l = &line{key: key, name: raw, unparsed: true}
 			lines[key] = l
 		}
-		l.uses = append(l.uses, use)
+		l.uses = append(l.uses, use{text: text})
 		return
 	}
-	name := strings.ToLower(strings.TrimSpace(in.Food.Name))
+	called := strings.TrimSpace(mealie.Unmarked(in.Food.Name))
+	if s, ok := strings.CutSuffix(called, "(s)"); ok {
+		called = strings.TrimSpace(s)
+	}
+	name := strings.ToLower(called)
 	if water[name] {
 		return
 	}
 	a := toAmount(in, scale)
-	written := a
-	key, cooked := in.Food.ID, isCooked(name, in.Note)
+	cooked := isCooked(name, in.Note)
+	if cooked {
+		called = strings.TrimSpace(strings.TrimPrefix(name, "cooked "))
+	}
+	same := canonical(called)
+	if p, ok := pieces[same]; ok {
+		same, called = p.food, p.food
+		if a.kind == count && a.unit == "" {
+			a.unit = p.unit
+		}
+	}
+	written, shown, aisle := a, called, ""
+	if in.Food.Label != nil {
+		aisle = strings.ToLower(strings.TrimSpace(in.Food.Label.Name))
+	}
+	if j, ok := juices[same]; ok && len(in.Food.OnHand) == 0 && (a.kind == volume || a.kind == none) {
+		same, shown, aisle = j.fruit, j.fruit, "produce"
+		if a.kind == volume {
+			a = amount{count, "", a.n / j.ml}
+		}
+	}
+	if aisle == "" || aisle == "other" {
+		aisle = first(guessAisle(same), aisle)
+	}
+	key, food := "food:"+same, in.Food.ID
 	if cooked {
 		if raw, ok := uncooked(name, a); ok {
 			a = raw
-		} else {
-			key += ":cooked" // buy it cooked, or work it out yourself
+		} else { // buy it cooked, or work it out yourself
+			key, food, shown = key+":cooked", food+":cooked", shown+" (cooked)"
 		}
 	}
 	l := lines[key]
 	if l == nil {
-		l = &line{key: key, name: strings.TrimSpace(in.Food.Name), onHand: len(in.Food.OnHand) > 0}
-		if cooked {
-			l.name = strings.TrimSpace(strings.TrimPrefix(name, "cooked "))
-			if strings.HasSuffix(key, ":cooked") {
-				l.name += " (cooked)"
-			}
-		}
-		if in.Food.Label != nil {
-			l.aisle = strings.ToLower(strings.TrimSpace(in.Food.Label.Name))
-		}
+		l = &line{key: key, name: shown}
 		lines[key] = l
+	}
+	// What the foods it's made of disagree on can't depend on their order.
+	// The shortest name wins, and "jalapeño" over "jalapeno".
+	if x, y := len([]rune(shown)), len([]rune(l.name)); x < y || x == y && shown > l.name {
+		l.name = shown
+	}
+	if l.aisle == "" || aisle != "" && aisleRank(aisle) < aisleRank(l.aisle) {
+		l.aisle = aisle
+	}
+	l.onHand = l.onHand || len(in.Food.OnHand) > 0
+	if !slices.Contains(l.foods, food) {
+		l.foods = append(l.foods, food)
 	}
 	l.add(a)
 	l.cooked = l.cooked || cooked
@@ -226,15 +265,25 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 		l.days = append(l.days, day)
 	}
 	if s := show(written); s != "" {
-		use += ": " + s
+		text += ": " + s
 	}
 	if n := strings.TrimSpace(in.Note); n != "" {
-		use += " (" + n + ")"
+		text += " (" + n + ")"
 	}
-	l.uses = append(l.uses, use)
-	if (l.aisle == "meat" || l.aisle == "seafood") && !m.Date.Before(week.AddDate(0, 0, 3)) {
-		l.freeze = true
+	l.uses = append(l.uses, use{text, called})
+	l.late = l.late || !m.Date.Before(week.AddDate(0, 0, 3))
+}
+
+// meals says what it's for, and where a recipe words the food differently.
+func (l *line) meals() []string {
+	var out []string
+	for _, u := range l.uses {
+		if u.food != "" && !strings.EqualFold(u.food, l.name) {
+			u.text += " [" + u.food + "]"
+		}
+		out = append(out, u.text)
 	}
+	return out
 }
 
 var water = map[string]bool{"water": true, "ice": true, "ice water": true, "hot water": true, "cold water": true,
@@ -251,7 +300,11 @@ func toAmount(in mealie.Ingredient, scale float64) amount {
 	if s, ok := standard[in.Unit.StandardUnit]; ok && in.Unit.StandardQuantity > 0 {
 		return amount{s.kind, "", n * in.Unit.StandardQuantity * s.n}
 	}
-	return amount{count, strings.ToLower(in.Unit.Name), n}
+	unit := singular(strings.ToLower(strings.TrimSpace(in.Unit.Name)))
+	if justCount[unit] {
+		unit = ""
+	}
+	return amount{count, unit, n}
 }
 
 func (l *line) add(a amount) {
@@ -306,6 +359,11 @@ func (l *line) athome() bool {
 
 func (l *line) title() string {
 	name := l.name
+	for _, a := range l.amounts {
+		if a.kind == count && a.unit == "" && up(a.n, 1) > 1 {
+			name = several(name)
+		}
+	}
 	if r := []rune(name); len(r) > 0 {
 		name = strings.ToUpper(string(r[0])) + string(r[1:])
 	}
