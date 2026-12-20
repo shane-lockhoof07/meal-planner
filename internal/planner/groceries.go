@@ -222,11 +222,36 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 	}
 	res.Items = len(want)
 	wanted := map[string]bool{}
+	keep := map[int64]bool{} // tasks that are still an item
 	var orphans map[string]int64
 	for _, it := range want {
-		wanted[it.Key] = true
 		mark := fingerprint(it.Title, it.HTML)
 		g, exists := made[it.Key]
+		// A list made when each of Mealie's foods was its own item: one of
+		// those tasks becomes this item, and the others go. If someone ticked
+		// or changed any of them, they all stay, or it might be bought twice
+		// or not at all.
+		touched := false
+		for _, key := range append([]string{it.Key}, it.Foods...) {
+			old, ok := made[key]
+			if !ok {
+				continue
+			}
+			if t, isOpen := open[old.TaskID]; !isOpen || !asWritten(t, old) {
+				touched = true
+			}
+			if !exists {
+				g, exists = old, true
+			}
+		}
+		if touched {
+			for _, key := range append([]string{it.Key}, it.Foods...) {
+				wanted[key] = true
+			}
+			res.LeftAlone++
+			continue
+		}
+		wanted[it.Key] = true
 		if !exists {
 			if orphans == nil {
 				if orphans, err = p.orphans(ctx, tasks); err != nil {
@@ -247,18 +272,18 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 			res.Created++
 			continue
 		}
-		if t, ok := open[g.TaskID]; !ok || !asWritten(t, g) {
-			res.LeftAlone++
-			continue
-		}
-		if g.Written == mark {
+		keep[g.TaskID] = true
+		if g.Written == mark && g.Key == it.Key {
 			continue
 		}
 		raw, mine, err := p.untouched(ctx, token, g)
 		if err != nil {
 			return res, err
 		}
-		if !mine {
+		if !mine { // just now
+			for _, key := range it.Foods {
+				wanted[key] = true
+			}
 			res.LeftAlone++
 			continue
 		}
@@ -273,6 +298,12 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 	}
 	for key, g := range made {
 		if wanted[key] {
+			continue
+		}
+		if keep[g.TaskID] { // it has a new key now
+			if err := p.Store.ForgetGroceryItem(ctx, week, key); err != nil {
+				return res, err
+			}
 			continue
 		}
 		if t, ok := open[g.TaskID]; !ok || !asWritten(t, g) {

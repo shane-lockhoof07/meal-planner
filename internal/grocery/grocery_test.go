@@ -1,6 +1,7 @@
 package grocery
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +49,8 @@ func TestAmounts(t *testing.T) {
 		"volumes combine":     {[]mealie.Ingredient{ing(4, "tbsp", "yogurt", "Dairy Products", ""), ing(.5, "cup", "yogurt", "Dairy Products", "")}, "Yogurt, 3/4 cup"},
 		"masses combine":      {[]mealie.Ingredient{ing(8, "oz", "salmon", "Seafood", ""), ing(1, "lb", "salmon", "Seafood", "")}, "Salmon, 1 1/2 lb"},
 		"grams":               {[]mealie.Ingredient{ing(200, "g", "feta", "Dairy Products", "")}, "Feta, 8 oz"},
-		"both amounts":        {[]mealie.Ingredient{ing(2, "", "carrot", "Produce", ""), ing(1, "cup", "carrot", "Produce", "")}, "Carrot, 2 + 1 cup"},
-		"pieces round up":     {[]mealie.Ingredient{ing(1.5, "", "onion", "Produce", "")}, "Onion, 2"},
+		"both amounts":        {[]mealie.Ingredient{ing(2, "", "carrot", "Produce", ""), ing(1, "cup", "carrot", "Produce", "")}, "Carrots, 2 + 1 cup"},
+		"pieces round up":     {[]mealie.Ingredient{ing(1.5, "", "onion", "Produce", "")}, "Onions, 2"},
 		"unit plural":         {[]mealie.Ingredient{ing(2, "bunch", "kale", "Produce", "")}, "Kale, 2 bunches"},
 		"no amount":           {[]mealie.Ingredient{ing(0, "", "lettuce", "Produce", "")}, "Lettuce"},
 		"water is left out":   {[]mealie.Ingredient{ing(2, "cup", "water", "", "")}, ""},
@@ -75,7 +76,7 @@ func TestScaleOrderAndNotes(t *testing.T) {
 		meal(3, 1, ing(1, "lb", "salmon", "Seafood", ""), ing(1, "tsp", "salt", "Spices", "")),
 		meal(1, 2, mealie.Ingredient{Note: "1 <b>odd</b> thing"}),
 	})
-	if titles(got) != "Lemon, 3 | Salmon, 2 1/2 lb | 1 <b>odd</b> thing (×2) | Check at home: 1 thing" {
+	if titles(got) != "Lemons, 3 | Salmon, 2 1/2 lb | 1 <b>odd</b> thing (×2) | Check at home: 1 thing" {
 		t.Fatal(titles(got))
 	}
 	h := got[1].HTML
@@ -92,7 +93,62 @@ func TestScaleOrderAndNotes(t *testing.T) {
 func TestOnHand(t *testing.T) {
 	in := ing(3, "", "egg", "Dairy Products", "")
 	in.Food.OnHand = []string{"family"}
-	if got := Build(week, []Meal{meal(0, 1, in)}); got[0].Key != "check" || !strings.Contains(got[0].HTML, "Egg, 3") {
+	if got := Build(week, []Meal{meal(0, 1, in)}); got[0].Key != "check" || !strings.Contains(got[0].HTML, "Eggs, 3") {
 		t.Fatal(got)
+	}
+}
+
+func TestSameFoodInOtherWords(t *testing.T) {
+	medium := ing(1, "", "yellow onion", "Produce", "")
+	medium.Unit = &mealie.Unit{Name: "medium"}
+	p := func(q float64, food string) mealie.Ingredient { return ing(q, "", food, "Produce", "") }
+	for want, in := range map[string][]mealie.Ingredient{
+		"Jalapeños, 3":            {p(1, "jalapeño pepper"), p(1, "jalapeño"), p(1, "Jalapenos")},
+		"Onions, 3":               {p(2, "onion"), medium},
+		"Scallions, 5":            {p(2, "scallions"), p(3, "green onion")},
+		"Garlic, 5 cloves":        {p(3, "garlic cloves"), p(2, "garlic clove")},
+		"Red bell peppers, 2":     {p(1, "red bell pepper"), p(1, "bell pepper, red")},
+		"Tomatoes, 4":             {p(1, "tomatoes"), p(3, "large tomato")},
+		"Feta, 1 cup":             {ing(.5, "cup", "feta cheese", "", ""), ing(.5, "cup", "feta", "", "")},
+		"Brown rice, 2 cups":      {ing(3, "cup", "cooked brown rice", "", ""), ing(1, "cup", "brown rice", "", "")},
+		"Onion, 1 | Red onion, 1": {p(1, "onion"), p(1, "red onion")},
+		"Jalapeño, 1 | Pickled jalapeño, 1 cup":          {ing(1, "cup", "pickled jalapeño", "Produce", ""), ing(1, "", "jalapeño", "", "")},
+		"Diced tomato, 1 can | Tomato, 1":                {ing(1, "can", "diced tomato", "Produce", ""), p(1, "tomato")},
+		"Cod, 2 1/4 lb":                                  {ing(15, "oz", "cod", "Seafood", ""), ing(1.25, "lb", "cod fillets", "", "")},
+		"Salmon fillets, 2 + 1 lb":                       {p(2, "skinless salmon fillets"), ing(1, "lb", "salmon fillet (s)", "", "")},
+		"Vegetable stock, 6 cups":                        {ing(3.5, "cup", "low-sodium vegetable broth", "", ""), ing(2.5, "cup", "vegetable stock", "", "")},
+		"Limes, 4":                                       {p(3, "lime"), ing(1.5, "tsp", "lime juice", "Beverages", ""), ing(1, "tsp", "fresh lime juice", "", "")},
+		"Check at home: 4 things":                        {ing(1, "tsp", "cumin powder", "Other", ""), ing(1, "tsp", "ground cumin", "", ""), ing(1, "tsp", "dried thyme leaves", "", ""), ing(1, "cup", "olive oil", "", ""), ing(1, "tsp", "▢ Pinch cayenne pepper", "", "")},
+		"Ground beef, 1 lb | Cotija cheese":              {ing(1, "lb", "ground beef", "", ""), ing(0, "", "▢ Cotija cheese", "", ""), ing(0, "", "▢", "", "")},
+		"Fresh thyme, 2 sprigs | Check at home: 1 thing": {ing(2, "sprig", "fresh thyme", "Spices", ""), ing(1, "tsp", "thyme", "Spices", "")},
+	} {
+		if got := titles(Build(week, []Meal{meal(0, 1, in...)})); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+		slices.Reverse(in)
+		if got := titles(Build(week, []Meal{meal(0, 1, in...)})); got != want {
+			t.Errorf("the other way round: %q, want %q", got, want)
+		}
+	}
+	got := Build(week, []Meal{meal(0, 1, p(1, "jalapeño")), meal(1, 1, p(1, "jalapeño pepper"))})
+	if !strings.Contains(got[0].HTML, "Mon dinner, R: 1 [jalapeño pepper]") || len(got[0].Foods) != 2 {
+		t.Error(got)
+	}
+}
+
+func TestSingularAndSeveral(t *testing.T) {
+	for many, one := range map[string]string{"berries": "berry", "potatoes": "potato", "radishes": "radish", "peaches": "peach",
+		"leaves": "leaf", "olives": "olive", "avocados": "avocado", "carrots": "carrot"} {
+		if s := singular(many); s != one || singular(one) != one {
+			t.Errorf("singular %s: %s", many, s)
+		}
+		if s := several(one); s != many || several(many) != many {
+			t.Errorf("several %s: %s", one, s)
+		}
+	}
+	for _, w := range []string{"asparagus", "hummus", "couscous", "molasses", "peas", "garlic"} {
+		if several(w) != w {
+			t.Errorf("several %s: %s", w, several(w))
+		}
 	}
 }
