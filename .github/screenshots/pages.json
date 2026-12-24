@@ -1,0 +1,23 @@
+{
+  "_comment": "Pages the screenshot workflow can take. A page is taken when its 'view', anything the view imports, or one of its 'files' (a path, or a folder ending in /) changed. 'click' presses the button, tab or link with that exact text first, or each in a list in turn; 'css=...' for anything else. 'wide' adds a 1280px shot. 'default' is used when a 'global' file, which every page uses, changed.",
+  "default": ["week", "choices", "settings"],
+  "max": 3,
+  "global": [
+    "internal/web/templates.go",
+    "internal/web/web.go",
+    "internal/demo/"
+  ],
+  "signIn": {
+    "path": "/login",
+    "form": true,
+    "accounts": {
+      "default": {"username": "demo", "password": "demo-password"}
+    }
+  },
+  "pages": [
+    {"name": "week", "route": "/", "files": ["internal/planner/view.go"], "wide": true},
+    {"name": "choices", "route": "/", "files": ["internal/planner/view.go"], "click": "css=a[href$=\"/tue-dinner\"]", "wide": true},
+    {"name": "settings", "route": "/settings"},
+    {"name": "sign-in", "route": "/login"}
+  ]
+}
