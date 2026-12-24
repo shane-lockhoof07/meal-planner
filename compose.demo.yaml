@@ -1,0 +1,34 @@
+# A demo on made-up data. Nothing to configure, nothing kept, nothing sent.
+#
+#   docker compose -f compose.demo.yaml up --build
+#   open http://localhost:8080/   (demo / demo-password)
+name: meal-planner-demo
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_PASSWORD: demo-superuser
+      APP_DB_PASSWORD: demo-app
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./deploy/k8s/base/10-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      # Over TCP: the first start's setup server listens on the socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "meals", "-d", "meals"]
+      interval: 2s
+      retries: 30
+
+  meal-planner:
+    build: .
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MEALS_DATABASE_URL: postgres://meals:demo-app@postgres:5432/meals?sslmode=disable
+      MEALS_DEMO: "true"
+      TZ: ${TZ:-America/Denver}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres: { condition: service_healthy }

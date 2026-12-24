@@ -17,7 +17,7 @@ type page struct {
 	Refresh                                               int
 
 	Week, Prev, Next, Today, Slot string
-	Future, Drafting              bool
+	Future, Drafting, Demo        bool
 	View                          *planner.WeekView
 	Best, Rest                    []planner.Choice
 	Settings                      plan.Settings
@@ -58,6 +58,7 @@ var pages = func() map[string]*template.Template {
 }()
 
 func (h *Handler) render(w http.ResponseWriter, status int, name string, p page) {
+	p.Demo = h.Demo
 	var b bytes.Buffer
 	if err := pages[name].Execute(&b, p); err != nil {
 		h.Log.Error("rendering", "page", name, "err", err)
@@ -123,7 +124,8 @@ const loginHTML = `{{define "body"}}
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <button>Sign in</button>
 </form>
-<p class="hint">No password yet? Where the planner runs: <code>meal-planner password &lt;name&gt;</code></p>
+{{if .Demo}}<p class="hint">This is a demo with made-up data. Sign in as <code>demo</code> / <code>demo-password</code>.</p>
+{{else}}<p class="hint">No password yet? Where the planner runs: <code>meal-planner password &lt;name&gt;</code></p>{{end}}
 </section>
 {{end}}`
 

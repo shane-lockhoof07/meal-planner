@@ -20,6 +20,7 @@
 //	                        is where the page is served (https://host/meal-planner)
 //	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
 //	MEALS_NTFY_URL          ntfy server                                        (default https://ntfy.sh)
+//	MEALS_DEMO              "true": made-up data in an empty database, nothing sent anywhere (compose.demo.yaml)
 //	MEALS_ADDR              the page, /api/today and /healthz                  (default :8080)
 //
 // What the settings page starts from, until someone saves it:
@@ -48,6 +49,7 @@ import (
 	"golang.org/x/term"
 
 	"meal-planner/internal/crypto"
+	"meal-planner/internal/demo"
 	"meal-planner/internal/mealie"
 	"meal-planner/internal/modelhub"
 	"meal-planner/internal/notify"
@@ -134,14 +136,25 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 	if cmd == "migrate" {
 		return nil
 	}
-	keys, err := crypto.Parse(os.Getenv("MEALS_MASTER_KEYS"))
+	masterKeys, vkURL, mealieURL := os.Getenv("MEALS_MASTER_KEYS"), os.Getenv("MEALS_VIKUNJA_URL"), os.Getenv("MEALS_MEALIE_URL")
+	if demoMode() {
+		if cmd != "serve" {
+			return errors.New("MEALS_DEMO is only for serve")
+		}
+		// A key for this run only: it seals nothing but the demo's own tokens.
+		masterKeys = "1:" + crypto.NewKey()
+		if vkURL, err = demo.Start(ctx); err != nil {
+			return err
+		}
+		mealieURL = vkURL
+	}
+	keys, err := crypto.Parse(masterKeys)
 	if err != nil {
 		return err
 	}
 	if !keys.Configured() {
 		return crypto.ErrNoKey
 	}
-	vkURL := os.Getenv("MEALS_VIKUNJA_URL")
 	if vkURL == "" {
 		return errors.New("MEALS_VIKUNJA_URL is not set")
 	}
@@ -151,8 +164,8 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 		GroceriesProject: env("MEALS_GROCERIES_PROJECT", "Groceries"),
 		VikunjaLink:      os.Getenv("MEALS_VIKUNJA_LINK"),
 	}
-	if u := os.Getenv("MEALS_MEALIE_URL"); u != "" {
-		p.Mealie = mealie.New(u)
+	if mealieURL != "" {
+		p.Mealie = mealie.New(mealieURL)
 	}
 	p.HubURL, p.Model, p.WebLink = os.Getenv("MEALS_MODELHUB_URL"), env("MEALS_MODEL", "gemma4:26b"), os.Getenv("MEALS_WEB_LINK")
 	if p.Defaults, err = defaults(); err != nil {
@@ -172,8 +185,18 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 			return fmt.Errorf("%s: %w", s.key, err)
 		}
 	}
+	if demoMode() {
+		p.HubURL, p.VikunjaLink, p.Defaults = "", "", demo.Settings()
+		p.RequestsProject, p.GroceriesProject = "Meal requests", "Groceries"
+		if err := demo.Seed(ctx, p, time.Now()); err != nil {
+			return err
+		}
+		log.Warn("demo mode: made-up data, nothing is sent anywhere")
+	}
 	return f(ctx, p, args)
 }
+
+func demoMode() bool { return os.Getenv("MEALS_DEMO") == "true" }
 
 // defaults are the settings until someone saves others on the page.
 func defaults() (plan.Settings, error) {
@@ -212,6 +235,9 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 	})
 	site := web.New(p.Store, p, p.Log)
 	site.Version, site.MealieLink, site.Base = version, os.Getenv("MEALS_MEALIE_LINK"), ctx
+	if site.Demo = demoMode(); site.Demo {
+		site.MealieLink = ""
+	}
 	site.Register(mux)
 	// The page's path comes from MEALS_WEB_LINK, e.g. https://host/meal-planner.
 	if u, err := url.Parse(p.WebLink); err == nil {
@@ -222,7 +248,9 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 		ReadTimeout: 10 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: time.Minute}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	go p.Run(ctx, time.Minute)
+	if !site.Demo { // the demo's weeks are planned already
+		go p.Run(ctx, time.Minute)
+	}
 	select {
 	case err := <-errc:
 		return err
