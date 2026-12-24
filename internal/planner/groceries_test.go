@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -132,7 +133,9 @@ func (l *list) mealie(w http.ResponseWriter, r *http.Request) {
 		l.raw = false
 	}
 	rec := mealie.Recipe{ID: "r", Slug: "r", Name: "Soup & bread"}
-	for f, n := range l.foods {
+	// In a fixed order, as Mealie's: a map's own changes from call to call.
+	for _, f := range slices.Sorted(maps.Keys(l.foods)) {
+		n := l.foods[f]
 		if l.raw {
 			rec.Ingredients = append(rec.Ingredients, mealie.Ingredient{Note: f})
 			continue

@@ -58,6 +58,7 @@ type Handler struct {
 	Planner    *planner.Planner
 	Log        *slog.Logger
 	Version    string
+	Demo       bool   // made-up data: the sign-in page shows the account
 	MealieLink string // Mealie as a browser reaches it; "" = no links
 	// Prefix is the path the page is served under, such as "/meal-planner"
 	// behind `tailscale serve --set-path`; "" = the root. Links and

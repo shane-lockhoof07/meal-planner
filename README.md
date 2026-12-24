@@ -78,6 +78,17 @@ Notifications go through [ntfy](https://ntfy.sh), by default its public server. 
 person gets a long random topic, stored encrypted. Only general words and counts are
 sent, never dish names or requests; those aren't logged either.
 
+## Try it
+
+A demo with made-up recipes: no Mealie, no Vikunja, no model, nothing sent anywhere.
+
+```sh
+docker compose -f compose.demo.yaml up --build
+```
+
+Open <http://localhost:8080> and sign in as `demo` / `demo-password`. It is gone after
+`docker compose -f compose.demo.yaml down`.
+
 ## Run it
 
 ```sh

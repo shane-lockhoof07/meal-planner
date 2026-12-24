@@ -14,6 +14,8 @@ describes the behaviour the household relies on: read it before changing what th
 - `internal/mealie/`, `internal/vikunja/`, `internal/notify/` (ntfy), `internal/modelhub/`:
   clients for the outside services.
 - `internal/store/`: Postgres, with `migrations/NNN_name.sql` applied at start.
+- `internal/demo/`: demo mode (`MEALS_DEMO=true`): made-up recipes, and stand-ins for Mealie and
+  Vikunja in memory. A new call to either needs adding there.
 - `internal/web/`: the page (server-rendered templates in `templates.go`), sign-in, rate limits.
 - `deploy/k8s/base`: Kubernetes manifests.
 
@@ -39,6 +41,9 @@ describes the behaviour the household relies on: read it before changing what th
 The database tests need `TEST_DATABASE_URL` (a database whose name contains "test") and skip
 without it, so a green run without one has not tested the store. Tests use fakes for Mealie,
 Vikunja, ntfy and model-hub: never call the real services from a test.
+
+A PR that changes the page gets before/after screenshots of the demo in a comment
+(`.github/screenshots/`); a new page needs adding to `pages.json` there.
 
 ## Style
 

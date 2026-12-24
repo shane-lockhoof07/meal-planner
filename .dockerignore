@@ -4,3 +4,4 @@ deploy
 *.md
 .env
 compose.yaml
+compose.demo.yaml
