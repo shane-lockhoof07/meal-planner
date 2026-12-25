@@ -32,9 +32,11 @@ type Planner struct {
 	Ntfy    *notify.Ntfy
 	Log     *slog.Logger
 
-	HubURL   string // model-hub; "" = plan by the rules alone
-	Model    string
-	Defaults plan.Settings // this install's, until someone saves others
+	HubURL string // model-hub; "" = plan by the rules alone
+	Model  string
+	// ChangeModel changes a week when asked (change.go); "" = Model.
+	ChangeModel string
+	Defaults    plan.Settings // this install's, until someone saves others
 
 	PromptAt, DraftAt, DraftNoticeAt, GroceriesAt, GroceriesNoticeAt schedule.Slot
 	// Titles of the shared Vikunja projects.

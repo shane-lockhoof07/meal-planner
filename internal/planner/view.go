@@ -205,45 +205,81 @@ func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, er
 // SetMeal puts a recipe in a slot, or clears it ("" with a title such as
 // "Eating out"). A person asked for this, so it may replace anything.
 func (p *Planner) SetMeal(ctx context.Context, start, slot, recipeID, title string) error {
-	i := plan.SlotIndex(slot)
-	if i < 0 {
-		return fmt.Errorf("no such meal: %q", slot)
-	}
+	return p.setMeals(ctx, start, []MealChange{{Slot: slot, RecipeID: recipeID, Title: title}}, false)
+}
+
+// setMeals makes several changes, or none: if one fails, those before it are
+// put back. asSeen refuses if a meal is no longer what it was when the change
+// was proposed.
+func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChange, asSeen bool) error {
 	p.busy.Lock() // changes are short: wait for the one under way
 	defer p.busy.Unlock()
 	w, err := p.readWeek(ctx, start)
 	if err != nil {
 		return err
 	}
-	s := plan.Slots[i]
-	e := mealie.Entry{Date: w.date(s.Day), Type: s.Meal, Title: title}
-	if recipeID != "" {
-		r, ok := w.byID[recipeID]
-		if !ok {
-			return errors.New("that recipe isn't in Mealie any more")
+	slots, entries := make([]int, len(changes)), make([]mealie.Entry, len(changes))
+	for n, c := range changes {
+		i := plan.SlotIndex(c.Slot)
+		if i < 0 {
+			return fmt.Errorf("no such meal: %q", c.Slot)
 		}
-		e.Title, e.RecipeID, e.RecipeScale = "", recipeID, plan.Scale(s, w.settings.Servings, w.recipes[r].Servings)
-	} else if strings.TrimSpace(title) == "" {
-		return errors.New("say what happens instead")
+		if asSeen && w.print(i) != c.Was {
+			return ErrStale
+		}
+		s := plan.Slots[i]
+		e := mealie.Entry{Date: w.date(s.Day), Type: s.Meal, Title: c.Title}
+		if c.RecipeID != "" {
+			r, ok := w.byID[c.RecipeID]
+			if !ok {
+				return errors.New("that recipe isn't in Mealie any more")
+			}
+			e.Title, e.RecipeID, e.RecipeScale = "", c.RecipeID, plan.Scale(s, w.settings.Servings, w.recipes[r].Servings)
+		} else if strings.TrimSpace(c.Title) == "" {
+			return errors.New("say what happens instead")
+		}
+		slots[n], entries[n] = i, e
 	}
-	if old, taken := w.entries[i]; taken {
-		e.ID, e.GroupID, e.UserID = old.ID, old.GroupID, old.UserID
-		if e, err = p.Mealie.UpdateEntry(ctx, w.token, e); err != nil {
+	var undo []func(context.Context) error
+	for n, e := range entries {
+		old, taken := w.entries[slots[n]]
+		if taken {
+			e.ID, e.GroupID, e.UserID = old.ID, old.GroupID, old.UserID
+			e, err = p.Mealie.UpdateEntry(ctx, w.token, e)
+		} else {
+			e, err = p.Mealie.CreateEntry(ctx, w.token, e)
+		}
+		if err != nil {
+			c, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer done()
+			for _, back := range undo {
+				if e := back(c); e != nil {
+					p.Log.Error("putting a meal back", "err", e)
+				}
+			}
 			return err
 		}
-	} else if e, err = p.Mealie.CreateEntry(ctx, w.token, e); err != nil {
-		return err
+		undo = append(undo, func(ctx context.Context) error {
+			if taken {
+				_, err := p.Mealie.UpdateEntry(ctx, w.token, old)
+				return err
+			}
+			return p.Mealie.DeleteEntry(ctx, w.token, e.ID)
+		})
+		entries[n] = e
 	}
-	// From now on it's theirs: a new draft won't touch it. The old record
-	// stays, so a new recipe that was swapped out is known to be refused.
-	for k, x := range w.all {
-		if x.ID == e.ID {
-			w.all = append(w.all[:k:k], w.all[k+1:]...)
-			break
+	// From now on they're theirs: a new draft won't touch them. The old records
+	// stay, so a new recipe that was swapped out is known to be refused.
+	for n, e := range entries {
+		for k, x := range w.all {
+			if x.ID == e.ID {
+				w.all = append(w.all[:k:k], w.all[k+1:]...)
+				break
+			}
 		}
+		w.all = append(w.all, e)
+		w.entries[slots[n]] = e
 	}
-	w.all = append(w.all, e)
-	w.entries[i] = e
 
 	// The notes follow: leftovers and what to cook ahead.
 	want := map[string]wanted{}

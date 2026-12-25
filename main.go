@@ -16,6 +16,7 @@
 //	MEALS_DRAFT_NOTICE_AT   when to say how that went                          (default "Fri 07:00")
 //	MEALS_MODELHUB_URL      model-hub's queue, for a model's help with the plan ("" = by the rules alone)
 //	MEALS_MODEL             which of its models                                (default "gemma4:26b")
+//	MEALS_CHANGE_MODEL      which one changes a week when asked; it must be able to call tools (default: MEALS_MODEL)
 //	MEALS_WEB_LINK          the planner's page as your phone reaches it, over HTTPS; its path, if any,
 //	                        is where the page is served (https://host/meal-planner)
 //	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
@@ -168,6 +169,7 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 		p.Mealie = mealie.New(mealieURL)
 	}
 	p.HubURL, p.Model, p.WebLink = os.Getenv("MEALS_MODELHUB_URL"), env("MEALS_MODEL", "gemma4:26b"), os.Getenv("MEALS_WEB_LINK")
+	p.ChangeModel = os.Getenv("MEALS_CHANGE_MODEL")
 	if p.Defaults, err = defaults(); err != nil {
 		return err
 	}

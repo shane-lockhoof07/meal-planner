@@ -60,21 +60,11 @@ func (p *Planner) ask(ctx context.Context, hub *modelhub.Client, prob plan.Probl
 	if interactive {
 		req.Priority, req.Deadline = "interactive", nil
 	}
-	st, err := hub.Submit(ctx, req)
+	res, err := finish(ctx, hub, req)
 	if err != nil {
 		return out, err
 	}
-	res, err := hub.Wait(ctx, st.ID)
-	if err != nil {
-		c, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer done()
-		_ = hub.Cancel(c, st.ID) // don't leave it in the queue
-		return out, err
-	}
-	if res.State != "done" {
-		return out, fmt.Errorf("model-hub: %s: %s", res.State, res.Error)
-	}
-	text, err := modelhub.ChatContent(res.Result)
+	text, err := modelhub.ChatContent(res)
 	if err != nil {
 		return out, err
 	}
@@ -83,6 +73,25 @@ func (p *Planner) ask(ctx context.Context, hub *modelhub.Client, prob plan.Probl
 		return out, errors.New("the model's answer isn't valid JSON")
 	}
 	return readReply(r, prob, short, reqs, out), nil
+}
+
+// finish queues a request and waits for its result.
+func finish(ctx context.Context, hub *modelhub.Client, req modelhub.Request) (json.RawMessage, error) {
+	st, err := hub.Submit(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	res, err := hub.Wait(ctx, st.ID)
+	if err != nil {
+		c, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer done()
+		_ = hub.Cancel(c, st.ID) // don't leave it in the queue
+		return nil, err
+	}
+	if res.State != "done" {
+		return nil, fmt.Errorf("model-hub: %s: %s", res.State, res.Error)
+	}
+	return res.Result, nil
 }
 
 func readReply(r modelReply, prob plan.Problem, short []int, reqs []vikunja.Task, out answer) answer {

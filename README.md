@@ -34,6 +34,14 @@ after it was cooked. "Cook ahead" lists what to make in one go.
 - What you put in the plan, or changed in it, stays. Only the planner's own untouched
   entries are replaced by a new draft.
 
+**Changing a week by asking.** With a model, the week's page has a box for requests such as
+"something quick on Tuesday, we're out of rice". The model searches your recipes and tries
+changes; one that breaks a rule (the day's minutes, a repeat, something to avoid, a weekly
+target the week now meets) is refused, and it looks for another. You see what it proposes
+and accept it or not: nothing changes in Mealie before that. To plan something against the
+rules, change the meal yourself. `MEALS_CHANGE_MODEL` picks a different model for this; it
+must be able to call tools. Update the groceries afterwards if they are listed already.
+
 **New recipes.** Give it recipe sites' RSS feeds and a number a week, and it has Mealie
 import the best-fitting new posts, tagged `suggested` and marked "New". Leave one in the
 plan and it's kept; swap it out and it isn't planned again (unless you take the tag off in
