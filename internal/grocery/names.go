@@ -3,10 +3,11 @@ package grocery
 import "strings"
 
 // Mealie often has one thing as several foods: "jalapeño", "jalapeños" and
-// "jalapeño pepper". canonical gives all of them one name to add them up by.
+// "jalapeño pepper". wording gives all of them one name to add them up by;
+// canonical goes on from there.
 // Only wordings that mean the same purchase belong here: "diced tomato" is
 // usually a can, and a red onion isn't just an onion.
-func canonical(name string) string {
+func wording(name string) string {
 	name = strings.ToLower(strings.TrimSpace(name))
 	// "onion, red" is a red onion.
 	if a, b, ok := strings.Cut(name, ","); ok {
@@ -104,6 +105,15 @@ var juices = map[string]struct {
 	ml    float64
 }{"lemon juice": {"lemon", 45}, "lime juice": {"lime", 30}}
 
+// Parts of a fruit, and how many you get from one. Zest (0) comes with the
+// fruit bought for its juice, so it adds none of its own.
+var parts = map[string]struct {
+	fruit string
+	per   float64
+}{"lemon zest": {"lemon", 0}, "lime zest": {"lime", 0}, "orange zest": {"orange", 0},
+	"lemon wedge": {"lemon", 8}, "lime wedge": {"lime", 8}, "orange wedge": {"orange", 8},
+	"lemon slice": {"lemon", 8}, "lime slice": {"lime", 8}, "orange slice": {"orange", 8}}
+
 // guessAisle is for foods without a label in Mealie, as its parser makes
 // them. Only what decides how an item is treated; "" if it isn't clear.
 func guessAisle(same string) string {
@@ -152,6 +162,11 @@ var (
 // 3 cloves of garlic.
 var pieces = map[string]struct{ food, unit string }{
 	"garlic clove": {"garlic", "clove"}, "clove garlic": {"garlic", "clove"}, "clove of garlic": {"garlic", "clove"},
+	"broccoli floret": {"broccoli", ""}, "broccoli crown": {"broccoli", "head"}, "broccoli head": {"broccoli", "head"},
+	"cauliflower floret": {"cauliflower", ""}, "cauliflower head": {"cauliflower", "head"},
+	"romaine heart": {"romaine lettuce", "heart"}, "heart of romaine": {"romaine lettuce", "heart"},
+	"bacon slice": {"bacon", "slice"}, "bacon strip": {"bacon", "slice"}, "rib celery": {"celery", "stalk"},
+	"thyme sprig": {"fresh thyme", "sprig"}, "rosemary sprig": {"fresh rosemary", "sprig"}, "dill sprig": {"fresh dill", "sprig"},
 	"celery stalk": {"celery", "stalk"}, "celery rib": {"celery", "stalk"}, "celery stick": {"celery", "stalk"},
 }
 
@@ -167,6 +182,7 @@ func set(xs ...string) map[string]bool {
 }
 
 var singulars = map[string]string{"leaves": "leaf", "loaves": "loaf", "halves": "half", "chilies": "chili", "chillies": "chili",
+	"zucchinis": "zucchini", "pepperonis": "pepperoni", "kiwis": "kiwi", "octopuses": "octopus",
 	"cookies": "cookie", "brownies": "brownie", "veggies": "veggie", "smoothies": "smoothie", "molasses": "molasses"}
 
 // singular of one lowercase word.

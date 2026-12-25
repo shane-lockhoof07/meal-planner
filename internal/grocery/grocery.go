@@ -25,7 +25,8 @@ type Meal struct {
 }
 
 // Item is one task on the list. Key stays the same from run to run. Foods are
-// the keys it had when each of Mealie's foods was its own item.
+// keys it may have had before: when each of Mealie's foods was its own item,
+// or when fewer wordings were known.
 type Item struct {
 	Key, Title, HTML string
 	Foods            []string
@@ -116,6 +117,7 @@ func Build(week time.Time, meals []Meal) []Item {
 	}
 	order(buy)
 	order(check)
+	ownKeys(append(slices.Clone(buy), check...))
 
 	tag := "<p>Week of " + week.Format("Jan 2") + "</p>"
 	var out []Item
@@ -233,7 +235,25 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	if cooked {
 		called = strings.TrimSpace(strings.TrimPrefix(name, "cooked "))
 	}
-	same := canonical(called)
+	key0 := formerKey(called, in, a, cooked)
+	if m := fruit.FindStringSubmatch(strings.ToLower(called)); m != nil {
+		called = m[2] + " " + m[1]
+		if a.kind == count && a.unit == "" { // "juice of 2 limes" is 2 limes
+			called = m[2]
+		}
+	}
+	unit, bare := unitInName(strings.ToLower(called))
+	if unit != "" {
+		called = strings.TrimPrefix(bare, "canned ")
+		if a.kind == count && a.unit == "" {
+			a.unit = unit
+		}
+	}
+	same := canonical(bare)
+	split := driedToo[same] && same != "bay leaf" && isFresh(a, in.Note)
+	if split {
+		same, called = "fresh "+same, "fresh "+strings.ToLower(called)
+	}
 	if p, ok := pieces[same]; ok {
 		same, called = p.food, p.food
 		if a.kind == count && a.unit == "" {
@@ -250,10 +270,22 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 			a = amount{count, "", a.n / j.ml}
 		}
 	}
+	if p, ok := parts[same]; ok && len(in.Food.OnHand) == 0 {
+		same, shown, aisle = p.fruit, p.fruit, "produce"
+		switch {
+		case a.kind != count || a.unit != "":
+			a = amount{}
+		case p.per > 0:
+			a.n /= p.per
+		}
+	}
 	if aisle == "" || aisle == "other" {
 		aisle = first(guessAisle(same), aisle)
 	}
 	key, food := "food:"+same, in.Food.ID
+	if split {
+		food += ":fresh"
+	}
 	if cooked {
 		if raw, ok := uncooked(name, a); ok {
 			a = raw
@@ -278,6 +310,9 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	if !slices.Contains(l.foods, food) {
 		l.foods = append(l.foods, food)
 	}
+	if key0 != key && !slices.Contains(l.foods, key0) {
+		l.foods = append(l.foods, key0)
+	}
 	l.add(a)
 	l.cooked = l.cooked || cooked
 	l.on(m.Date.Format("Mon"))
@@ -289,6 +324,46 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	}
 	l.uses = append(l.uses, use{text, called})
 	l.late = l.late || !m.Date.Before(week.AddDate(0, 0, 3))
+}
+
+// formerKey is the key the item had before canonical knew as many wordings.
+// A list made then may be ticked by now: it's found again by this.
+func formerKey(called string, in mealie.Ingredient, a amount, cooked bool) string {
+	same := wording(called)
+	if p, ok := formerPieces[same]; ok {
+		same = p
+	}
+	if j, ok := juices[same]; ok && len(in.Food.OnHand) == 0 && (a.kind == volume || a.kind == none) {
+		same = j.fruit
+	}
+	if cooked {
+		if _, ok := uncooked(strings.ToLower(in.Food.Name), a); !ok {
+			same += ":cooked"
+		}
+	}
+	return "food:" + same
+}
+
+var formerPieces = map[string]string{"garlic clove": "garlic", "clove garlic": "garlic", "clove of garlic": "garlic",
+	"celery stalk": "celery", "celery rib": "celery", "celery stick": "celery"}
+
+// ownKeys: a former key that is another item's key now, or that two items
+// share, belongs to one of them only.
+func ownKeys(ls []*line) {
+	taken := map[string]bool{}
+	for _, l := range ls {
+		taken[l.key] = true
+	}
+	for _, l := range ls {
+		l.foods = slices.DeleteFunc(l.foods, func(f string) bool {
+			if !strings.HasPrefix(f, "food:") {
+				return false
+			}
+			was := taken[f]
+			taken[f] = true
+			return was
+		})
+	}
 }
 
 // meals says what it's for, and where a recipe words the food differently.

@@ -63,8 +63,10 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 - The same food is added up across recipes, with volumes and weights combined, and
   amounts are rounded up. Each item's description says which meals it's for.
 - Different names for the same food count as one ("jalapeño", "jalapeño pepper"; "scallion",
-  "green onion"); the description shows a recipe's own wording. The names it knows are in
-  [names.go](internal/grocery/names.go); for others, merge the two foods in Mealie.
+  "green onion"), and so do kitchen work and details that don't change what you buy ("yellow
+  onions, diced"; "canned black beans"). Canned and fresh tomatoes, dried and fresh herbs, or
+  dried and canned beans stay apart. The description shows a recipe's own wording. The names it
+  knows are in [names.go](internal/grocery/names.go) and [same.go](internal/grocery/same.go); for others, merge the two foods in Mealie.
 - Cooked amounts ("3 cups cooked rice") become what you buy, for common foods.
 - Items are in aisle order, by Mealie's food labels. Seasonings, oils, baking goods,
   small amounts of condiments and foods marked "on hand" in Mealie share one

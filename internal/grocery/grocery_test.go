@@ -60,7 +60,7 @@ func TestAmounts(t *testing.T) {
 		"cooked chicken":      {[]mealie.Ingredient{ing(3, "cup", "chicken breast", "Meat", "cooked and shredded")}, "Chicken breast, 1 lb"},
 		"cooked unknown":      {[]mealie.Ingredient{ing(1, "cup", "beet", "Produce", "cooked")}, "Beet (cooked), 1 cup"},
 		"seasoning":           {[]mealie.Ingredient{ing(1, "tsp", "cumin", "Spices", ""), ing(2, "tbsp", "soy sauce", "Condiments", "")}, "Check at home: 2 things"},
-		"fresh herb":          {[]mealie.Ingredient{ing(4, "sprig", "thyme", "Spices", "")}, "Thyme, 4 sprigs"},
+		"fresh herb":          {[]mealie.Ingredient{ing(4, "sprig", "thyme", "Spices", "")}, "Fresh thyme, 4 sprigs"},
 		"much of a condiment": {[]mealie.Ingredient{ing(2, "cup", "salsa", "Condiments", "")}, "Salsa, 2 cups"},
 		"not parsed":          {[]mealie.Ingredient{{Note: "a handful of olives"}, {}}, "A handful of olives"},
 	} {
