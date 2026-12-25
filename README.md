@@ -19,7 +19,13 @@ Requests are ordinary tasks in a Vikunja project called "Meal requests"
 Nine meals a week are cooked. Dinners from Sunday to Thursday are made double, for lunch
 the next day; Saturday and Sunday lunch are their own recipes. Staples are cooked on Sunday
 (for Sunday to Tuesday) and Wednesday (to Friday), so nothing is eaten more than three days
-after it was cooked. "Cook ahead" lists what to make in one go.
+after it was cooked.
+
+At least two dinners of each batch (Sunday to Tuesday, Wednesday to Friday), and all three
+where possible, share a staple to cook once: a protein or a carb, such as chicken, lentils,
+rice or potatoes. Fish is cooked fresh and doesn't count, so fish dinners share a carb.
+"Cook ahead" lists what to make in one go, and for which days. It's a strong wish, not a
+promise: what you plan or ask for comes first, and it takes recipes that have a staple in common.
 
 - Only main courses from your Mealie count; a category such as Dessert or Side Dish keeps a
   recipe out. Start with nine or so. Until there are enough, meals repeat at most once and

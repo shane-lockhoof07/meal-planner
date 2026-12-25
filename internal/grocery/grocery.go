@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"meal-planner/internal/mealie"
+	"meal-planner/internal/plan"
 )
 
 // Meal is one planned recipe.
@@ -55,6 +56,13 @@ type line struct {
 	late             bool     // some of it is for Wednesday or later
 	cooked           bool     // some recipe wants it cooked already
 	days             []string // "Sun", "Mon"
+	staple           string   // "rice" for brown rice: see plan.StapleOf
+}
+
+func (l *line) on(day string) {
+	if !slices.Contains(l.days, day) {
+		l.days = append(l.days, day)
+	}
 }
 
 // use is a meal it's for: "Sun dinner, Fish tacos: 1 lb", and what that
@@ -128,8 +136,9 @@ func Build(week time.Time, meals []Meal) []Item {
 	return out
 }
 
-// Staples lists what several of the meals need cooked: meat, grains and beans
-// used in at least two of them, and whatever a recipe wants cooked already.
+// Staples lists what to cook ahead: the staples used on at least two days,
+// even as different foods (chicken breast and thighs), and whatever a recipe
+// wants cooked already. Fish is cooked fresh.
 func Staples(week time.Time, meals []Meal) []string {
 	lines := map[string]*line{}
 	for _, m := range meals {
@@ -137,9 +146,18 @@ func Staples(week time.Time, meals []Meal) []string {
 			add(lines, week, m, in)
 		}
 	}
+	days := map[string]map[string]bool{}
+	for _, l := range lines {
+		if days[l.staple] == nil {
+			days[l.staple] = map[string]bool{}
+		}
+		for _, d := range l.days {
+			days[l.staple][d] = true
+		}
+	}
 	var pick []*line
 	for _, l := range lines {
-		if !l.unparsed && (l.cooked || (len(l.days) >= 2 && (l.aisle == "meat" || l.aisle == "grains"))) {
+		if l.cooked && !plan.IsFish(strings.ToLower(l.name)) || l.staple != "" && len(days[l.staple]) >= 2 {
 			pick = append(pick, l)
 		}
 	}
@@ -195,9 +213,10 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 		key := "text:" + strings.ToLower(raw)
 		l := lines[key]
 		if l == nil {
-			l = &line{key: key, name: raw, unparsed: true}
+			l = &line{key: key, name: raw, unparsed: true, staple: plan.StapleOf(strings.ToLower(raw))}
 			lines[key] = l
 		}
+		l.on(m.Date.Format("Mon"))
 		l.uses = append(l.uses, use{text: text})
 		return
 	}
@@ -244,7 +263,7 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	}
 	l := lines[key]
 	if l == nil {
-		l = &line{key: key, name: shown}
+		l = &line{key: key, name: shown, staple: plan.StapleOf(name)}
 		lines[key] = l
 	}
 	// What the foods it's made of disagree on can't depend on their order.
@@ -261,9 +280,7 @@ func add(lines map[string]*line, week time.Time, m Meal, in mealie.Ingredient) {
 	}
 	l.add(a)
 	l.cooked = l.cooked || cooked
-	if day := m.Date.Format("Mon"); len(l.days) == 0 || l.days[len(l.days)-1] != day {
-		l.days = append(l.days, day)
-	}
+	l.on(m.Date.Format("Mon"))
 	if s := show(written); s != "" {
 		text += ": " + s
 	}
