@@ -103,7 +103,7 @@ func unprepared(name string) string {
 
 // Other names for the same purchase, beyond the plain ones in synonyms.
 var alsoCalled = map[string]string{
-	"cooking onion": "onion", "crushed garlic": "garlic", "dill weed": "dill", "chick pea": "chickpea", "capsicum": "bell pepper", "sweet pepper": "bell pepper",
+	"eschalot": "shallot", "cooking onion": "onion", "crushed garlic": "garlic", "dill weed": "dill", "chick pea": "chickpea", "capsicum": "bell pepper", "sweet pepper": "bell pepper",
 	"red capsicum": "red bell pepper", "red sweet pepper": "red bell pepper", "green capsicum": "green bell pepper",
 	"cannellini": "cannellini bean", "cannelini bean": "cannellini bean", "white kidney bean": "cannellini bean",
 	"beef mince": "ground beef", "ground chuck": "ground beef", "minced turkey": "ground turkey", "turkey mince": "ground turkey",
@@ -146,11 +146,11 @@ var extras = func() map[string][]string {
 		{"coconut milk", "canned full fat unsweetened"}, {"yogurt", "plain natural full fat"}, {"greek yogurt", "plain full fat"},
 		{"milk", "whole"}, {"egg", "free range cage extra"}, {"butter", "cold"}, {"feta", "crumble"},
 		{"soy sauce", "low reduced less sodium light lite"}, {"olive oil", "extra virgin"}, {"sesame oil", "toasted dark"},
-		{"white rice|brown rice", "long grain dry"}, {"jasmine rice|basmati rice|quinoa|farro|couscous", "dry dried"},
+		{"white rice|brown rice", "long grain dry"}, {"jasmine rice|basmati rice", "dry dried white steamed"}, {"quinoa|farro|couscous", "dry dried"},
 		{"lentil|red lentil|green lentil", "dry dried split"},
 		{"spaghetti|penne|linguine|fettuccine|rigatoni|orzo|macaroni", "dry dried pasta noodle rigate"},
 		{"tomato", "vine ripened on the"}, {"green onion", "top"}, {"parsley", "curly"}, {"cucumber", "english hothouse"},
-		{"spinach|arugula", "baby leaf"}, {"frozen spinach", "chopped"}, {"kale", "curly leaf"}, {"mushroom", "white button"},
+		{"spinach|arugula", "baby leaf"}, {"thai basil", "leaf"}, {"avocado", "slice"}, {"frozen spinach", "chopped"}, {"kale", "curly leaf"}, {"mushroom", "white button"},
 		{"bok choy", "baby"}, {"pea", "frozen green petite"}, {"corn tortilla", "yellow"},
 		{"salt", "coarse fine kosher sea"}, {"black pepper", "cracked"}, {"red pepper flake", "dried"}, {"flour", "unbleached all purpose"},
 		{"brown sugar", "light dark"}, {"breadcrumb", "dry dried"}, {"rice vinegar", "unseasoned"}, {"tofu", "firm extra"},

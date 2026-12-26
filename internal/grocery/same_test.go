@@ -55,7 +55,8 @@ coconut milk|canned coconut milk|full-fat coconut milk|unsweetened coconut milk|
 soy sauce|low-sodium soy sauce|reduced-sodium soy sauce|lite soy sauce|soya sauce
 olive oil|extra virgin olive oil|extra-virgin olive oil|evoo
 white rice|long-grain white rice|long grain rice|uncooked white rice
-jasmine rice|uncooked jasmine rice|jasmine rice, uncooked|dry jasmine rice
+thai basil|thai basil leaves|fresh thai basil leaves
+jasmine rice|white jasmine rice|steamed jasmine rice|uncooked jasmine rice|jasmine rice, uncooked|dry jasmine rice
 brown rice|long-grain brown rice|uncooked brown rice
 spaghetti|spaghetti noodles|spaghetti pasta|dried spaghetti
 penne|penne pasta|penne rigate
@@ -84,7 +85,7 @@ frozen corn|frozen corn kernels
 carrot|carrots|large carrots|carrots, peeled|shredded carrots|grated carrot
 celery|celery stalks|celery ribs|stalks celery|celery sticks|rib celery|ribs celery
 cucumber|english cucumber|cucumbers|hothouse cucumber
-avocado|avocados|ripe avocado|avocado, sliced
+avocado|avocados|ripe avocado|avocado, sliced|avocado slices
 lemon|lemons|lemon juice|fresh lemon juice|juice of lemon|freshly squeezed lemon juice|lemon, juiced|lemon zest|zest of lemon|lemon wedges|lemon slices
 lime|limes|lime juice|fresh lime juice|freshly squeezed lime juice|lime wedges|lime zest|juice of 1 lime|lime, juiced
 orange|oranges|orange zest
@@ -130,7 +131,7 @@ ketchup|tomato ketchup|catsup
 beets|beetroot|beet
 bok choy|baby bok choy|pak choi
 snow peas|mangetout|snow pea
-shallot|shallots|shallot, minced
+shallot|eschalots|shallots|shallot, minced
 bacon|bacon slices|thick-cut bacon|sliced bacon|bacon strips
 italian sausage|italian sausages|mild italian sausage
 flank steak|beef flank steak
