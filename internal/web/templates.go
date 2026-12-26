@@ -15,6 +15,7 @@ import (
 type page struct {
 	Title, Notice, Error, Username, CSRF, Person, Version string
 	Refresh                                               int
+	Prefix                                                string // for the one link that isn't an href or action
 
 	Week, Prev, Next, Today, Slot string
 	Future, Drafting, Demo        bool
@@ -22,6 +23,10 @@ type page struct {
 	Best, Rest                    []planner.Choice
 	Settings                      plan.Settings
 	MealieLink                    string
+
+	CanChange, Changing bool
+	ChangeError         string
+	Offer               *offer
 }
 
 func (h *Handler) page(s *session, title string) page {
@@ -59,6 +64,7 @@ var pages = func() map[string]*template.Template {
 
 func (h *Handler) render(w http.ResponseWriter, status int, name string, p page) {
 	p.Demo = h.Demo
+	p.Prefix = h.Prefix
 	var b bytes.Buffer
 	if err := pages[name].Execute(&b, p); err != nil {
 		h.Log.Error("rendering", "page", name, "err", err)
@@ -88,7 +94,7 @@ const layoutHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}};url=/week/{{.Week}}">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}};url={{.Prefix}}/week/{{.Week}}{{if .Changing}}#change{{end}}">
 {{end}}<title>{{.Title}} · meals</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -191,6 +197,35 @@ const weekHTML = `{{define "body"}}
 </section>
 {{end}}
 
+{{if .CanChange}}
+<section id="change">
+<h2>Change this week</h2>
+{{if .ChangeError}}<p class="error" role="alert">{{.ChangeError}}</p>{{end}}
+{{if .Changing}}<p class="notice" role="status">Looking for something that fits. It can take a few minutes; this page reloads by itself.</p>
+{{else}}
+{{with .Offer}}
+<div class="offer">
+  <p class="hint">You asked: {{.Ask}}</p>
+  {{if .Changes}}
+  <ul>{{range .Changes}}<li><b>{{.Meal}}: {{.To}}</b>{{if .Minutes}} <span class="hint">{{.Minutes}} min</span>{{end}}<div class="about">instead of {{.From}}</div></li>{{end}}</ul>
+  {{if .Say}}<p>{{.Say}}</p>{{end}}
+  <form method="post" action="/week/{{$p.Week}}/change/answer" class="row">
+    <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="offer" value="{{.ID}}">
+    <button name="answer" value="yes">Make this change</button>
+    <button name="answer" value="no" class="second">No, leave it</button>
+  </form>
+  {{else}}<p><b>Nothing to change yet.</b> {{if .Say}}{{.Say}}{{else}}Try asking in other words.{{end}}</p>{{end}}
+</div>
+{{end}}
+<form method="post" action="/week/{{.Week}}/change" class="ask">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>{{if .Offer}}Something else, or an answer{{else}}Say what should be different{{end}} <input name="text" maxlength="200" required placeholder="Something quick on Tuesday, we're out of rice"></label>
+  <button class="second"{{if .Drafting}} disabled{{end}}>Suggest a change</button>
+</form>
+<p class="hint">Nothing changes until you accept it.</p>
+{{end}}
+</section>
+{{end}}
 <section>
 <h2>Ask for something</h2>
 <form method="post" action="/requests" class="ask">
@@ -322,6 +357,7 @@ button.link { background: none; border: 0; color: var(--dim); padding: 0; } butt
 form.inline { display: inline; }
 .row { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; } .row label { flex: 1 1 10rem; margin: .3rem 0; }
 .ask { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; } .ask label { flex: 1 1 16rem; margin: 0; }
+.offer { border-left: 3px solid var(--accent); padding-left: .8rem; margin-bottom: .8rem; } .offer ul { list-style: none; padding: 0; margin: .4rem 0; } .offer li { padding: .25rem 0; }
 .narrow { max-width: 26rem; }
 .notice, .error { border-radius: 10px; padding: .6rem .9rem; border: 1px solid; }
 .notice { border-color: var(--accent); } .error { border-color: var(--bad); color: var(--bad); }

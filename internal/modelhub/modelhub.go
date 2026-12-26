@@ -173,3 +173,27 @@ func ChatContent(result json.RawMessage) (string, error) {
 	}
 	return r.Message.Content, nil
 }
+
+// Message is one turn of a chat that can use tools, as Ollama has it.
+type Message struct {
+	Role      string     `json:"role"`
+	Content   string     `json:"content"`
+	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	ToolName  string     `json:"tool_name,omitempty"` // on a tool's answer: whose it is
+}
+
+type ToolCall struct {
+	Function struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	} `json:"function"`
+}
+
+// ChatMessage is the assistant's turn in an Ollama /api/chat reply.
+func ChatMessage(result json.RawMessage) (Message, error) {
+	var r struct {
+		Message Message `json:"message"`
+	}
+	err := json.Unmarshal(result, &r)
+	return r.Message, err
+}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"meal-planner/internal/mealie"
+	"meal-planner/internal/modelhub"
 	"meal-planner/internal/plan"
 	"meal-planner/internal/schedule"
 	"meal-planner/internal/store"
@@ -30,8 +31,11 @@ type home struct {
 	tasks    map[int64]map[string]any
 	next     int64
 	writes   int
+	failAt   int // the write that fails; 0 = none
+	loseAt   int // the write that is made, but whose reply is lost
 	imports  []string
-	model    func(prompt string) string // the model's answer; nil = model-hub is down
+	model    func(prompt string) string                     // the model's answer; nil = model-hub is down
+	turns    func(msgs []modelhub.Message) modelhub.Message // a model that calls tools
 	prompt   string
 	onAnswer func() // runs before the model answers
 	feed     string
@@ -68,10 +72,18 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"items": items, "total_pages": 1})
 	case path == "/api/households/mealplans":
 		h.writes++
+		if h.writes == h.failAt {
+			http.Error(w, "no", http.StatusInternalServerError)
+			return
+		}
 		h.next++
 		e := entry()
 		e.ID, e.GroupID, e.UserID = h.next, "g", "u"
 		h.entries[e.ID] = e
+		if h.writes == h.loseAt {
+			http.Error(w, "lost", http.StatusBadGateway)
+			return
+		}
 		reply(e)
 	case strings.HasPrefix(path, "/api/households/mealplans/"):
 		if _, ok := h.entries[id]; !ok {
@@ -79,12 +91,19 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.writes++
-		if r.Method == http.MethodDelete {
-			delete(h.entries, id)
-			reply(map[string]any{})
+		if h.writes == h.failAt {
+			http.Error(w, "no", http.StatusInternalServerError)
 			return
 		}
-		h.entries[id] = entry()
+		if r.Method == http.MethodDelete {
+			delete(h.entries, id)
+		} else {
+			h.entries[id] = entry()
+		}
+		if h.writes == h.loseAt {
+			http.Error(w, "lost", http.StatusBadGateway)
+			return
+		}
 		reply(h.entries[id])
 	case path == "/api/recipes":
 		items := []mealie.Recipe{}
@@ -148,7 +167,7 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(h.tasks[id])
 	// ---- model-hub
 	case strings.HasPrefix(path, "/api/requests"):
-		if h.model == nil {
+		if h.model == nil && h.turns == nil {
 			http.Error(w, `{"error":"no"}`, http.StatusServiceUnavailable)
 			return
 		}
@@ -162,7 +181,14 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.onAnswer()
 			h.onAnswer = nil
 		}
-		res, _ := json.Marshal(map[string]any{"message": map[string]any{"content": h.model(h.prompt)}})
+		var res []byte
+		if h.turns != nil {
+			var sent struct{ Messages []modelhub.Message }
+			json.Unmarshal([]byte(h.prompt), &sent)
+			res, _ = json.Marshal(map[string]any{"message": h.turns(sent.Messages)})
+		} else {
+			res, _ = json.Marshal(map[string]any{"message": map[string]any{"content": h.model(h.prompt)}})
+		}
 		reply(map[string]any{"id": 1, "state": "done", "result": json.RawMessage(res)})
 	case path == "/feed/":
 		fmt.Fprint(w, h.feed)

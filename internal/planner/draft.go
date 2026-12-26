@@ -158,6 +158,7 @@ type week struct {
 	lunches  map[int]bool         // days with something for lunch already
 	all      []mealie.Entry
 	made     map[string]store.PlanEntry
+	undo     []func(context.Context) error // see putBack
 }
 
 // mine reports whether the planner made this entry and nobody changed it.
@@ -569,7 +570,7 @@ func (p *Planner) write(ctx context.Context, w *week, want map[string]wanted, me
 			e = old
 		case mine:
 			e.ID, e.GroupID, e.UserID = old.ID, old.GroupID, old.UserID
-			got, err := p.Mealie.UpdateEntry(ctx, w.token, e)
+			got, err := p.updateEntry(ctx, w, old, e)
 			if err != nil {
 				return err
 			}
@@ -578,13 +579,13 @@ func (p *Planner) write(ctx context.Context, w *week, want map[string]wanted, me
 			if _, had := w.made[k]; had && !strings.HasSuffix(k, "lunch") && !strings.HasSuffix(k, "dinner") {
 				continue // a note someone changed or removed
 			}
-			got, err := p.Mealie.CreateEntry(ctx, w.token, e)
+			got, err := p.createEntry(ctx, w, e)
 			if err != nil {
 				return err
 			}
 			e = got
 		}
-		if err := p.Store.SavePlanEntry(ctx, w.start, store.PlanEntry{Slot: k, EntryID: e.ID, RecipeID: e.RecipeID, Written: entryPrint(e), Why: want[k].why, Requested: want[k].requested}); err != nil {
+		if err := p.saveRecord(ctx, w, store.PlanEntry{Slot: k, EntryID: e.ID, RecipeID: e.RecipeID, Written: entryPrint(e), Why: want[k].why, Requested: want[k].requested}); err != nil {
 			return err
 		}
 	}
@@ -592,10 +593,11 @@ func (p *Planner) write(ctx context.Context, w *week, want map[string]wanted, me
 		if _, keep := want[k]; keep {
 			continue
 		}
-		if _, mine := w.mine(k); !mine {
+		old, mine := w.mine(k)
+		if !mine {
 			continue
 		}
-		if err := p.Mealie.DeleteEntry(ctx, w.token, m.EntryID); err != nil && !errors.Is(err, mealie.ErrNotFound) {
+		if err := p.deleteEntry(ctx, w, old, m); err != nil {
 			return err
 		}
 		if err := p.Store.ForgetPlanEntry(ctx, w.start, k); err != nil {

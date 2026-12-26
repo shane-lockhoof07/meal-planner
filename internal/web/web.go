@@ -72,13 +72,17 @@ type Handler struct {
 	mu       sync.Mutex
 	drafting map[string]bool
 	failed   map[string]bool
-	wg       sync.WaitGroup
+	// By week: a change being worked out, one that failed, and what was proposed.
+	changing, changeFailed map[string]bool
+	offers                 map[string]*offer
+	wg                     sync.WaitGroup
 }
 
 func New(st *store.Store, p *planner.Planner, log *slog.Logger) *Handler {
 	return &Handler{Store: st, Planner: p, Log: log, Base: context.Background(), Now: time.Now,
 		PerPerson: NewLimiter(5, time.Minute), Global: NewLimiter(20, 15*time.Second),
-		drafting: map[string]bool{}, failed: map[string]bool{}}
+		drafting: map[string]bool{}, failed: map[string]bool{},
+		changing: map[string]bool{}, changeFailed: map[string]bool{}, offers: map[string]*offer{}}
 }
 
 // Strip takes the prefix off a request's path when it's there, so the page
@@ -107,7 +111,7 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, path string, 
 	http.Redirect(w, r, h.Prefix+path, code)
 }
 
-// Wait returns once no draft started from the page is running.
+// Wait returns once no draft or change started from the page is running.
 func (h *Handler) Wait() { h.wg.Wait() }
 
 func (h *Handler) Register(m *http.ServeMux) {
@@ -126,6 +130,8 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /week/{week}/draft", h.auth(h.draft))
 	m.HandleFunc("POST /week/{week}/groceries", h.auth(h.groceries))
 	m.HandleFunc("POST /week/{week}/ingredients", h.auth(h.ingredients))
+	m.HandleFunc("POST /week/{week}/change", h.auth(h.askChange))
+	m.HandleFunc("POST /week/{week}/change/answer", h.auth(h.answerChange))
 	m.HandleFunc("GET /week/{week}/{slot}", h.auth(h.choices))
 	m.HandleFunc("POST /week/{week}/{slot}", h.auth(h.swap))
 	m.HandleFunc("POST /requests", h.auth(h.request))
@@ -335,7 +341,7 @@ func (h *Handler) future(d time.Time) bool { return d.Format(dateOnly) > h.Now()
 var notices = map[string]string{
 	"swapped": "Changed. If the groceries are listed already, update them below.", "asked": "Added to the requests.",
 	"saved": "Saved. It counts from the next plan on.", "password": "Password changed.",
-	"busy": "The planner is busy with a draft. Try again in a few minutes.",
+	"busy": "The planner is busy. Try again in a few minutes.",
 }
 
 func (h *Handler) week(w http.ResponseWriter, r *http.Request, s *session) {
@@ -357,9 +363,22 @@ func (h *Handler) showWeek(w http.ResponseWriter, r *http.Request, s *session, d
 	if h.failed[start] && p.Error == "" && !p.Drafting {
 		p.Error = "The last draft failed. Is Mealie up? The details are in the service's log."
 	}
+	p.Changing = h.changing[start]
+	if h.changeFailed[start] && !p.Changing {
+		p.ChangeError = "That couldn't be worked out. Is the model available? You can change the meals one by one."
+	}
 	h.mu.Unlock()
+	if x := changeProblems[r.URL.Query().Get("c")]; x != "" {
+		p.ChangeError = x
+	}
 	if p.Drafting {
 		p.Refresh = 10
+	}
+	if p.CanChange = !h.ended(d) && h.Planner.CanChange(r.Context()); p.CanChange {
+		p.Offer = h.offerFor(start)
+		if p.Changing {
+			p.Refresh = 5
+		}
 	}
 	v, err := h.Planner.View(r.Context(), start)
 	if err != nil {
@@ -385,7 +404,7 @@ func (h *Handler) draft(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	start := d.Format(dateOnly)
 	h.mu.Lock()
-	running := len(h.drafting) > 0
+	running := len(h.drafting) > 0 || len(h.changing) > 0
 	if !running {
 		h.drafting[start] = true
 		delete(h.failed, start)
