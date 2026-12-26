@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,17 +19,23 @@ import (
 type offer struct {
 	ID, Ask string
 	planner.Proposal
-	made time.Time
+	before []planner.Exchange // what was said until this request
+	made   time.Time
 }
 
 // offerLife: an old proposal is no longer what anybody has in mind.
 const offerLife = 12 * time.Hour
 
+// talkMax is how many earlier exchanges the model is told.
+const talkMax = 4
+
 var changeProblems = map[string]string{
 	"length": "Say what to change in 1 to 200 characters.",
 	"past":   "That week is over.",
 	"old":    "That proposal isn't there any more. Ask again.",
-	"stale":  "Not changed: somebody changed one of those meals in the meantime. Ask again.",
+	"stale":  "Not changed: the week was changed in the meantime. Ask again.",
+	"gone":   "Not changed: one of those meals is already past.",
+	"unsure": "Saving to Mealie failed halfway, and not everything could be put back. Look over the week before you try again.",
 	"write":  "The change couldn't be saved to Mealie, so the week is as it was. Trying again is safe.",
 }
 
@@ -40,6 +47,11 @@ func (h *Handler) ended(d time.Time) bool {
 func (h *Handler) offerFor(start string) *offer {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.liveOffer(start)
+}
+
+// liveOffer is offerFor for who holds h.mu already.
+func (h *Handler) liveOffer(start string) *offer {
 	o := h.offers[start]
 	if o != nil && time.Since(o.made) > offerLife {
 		delete(h.offers, start)
@@ -64,9 +76,11 @@ func (h *Handler) askChange(w http.ResponseWriter, r *http.Request, _ *session) 
 		back("?c=past")
 		return
 	}
-	var before *planner.Exchange
-	if o := h.offerFor(start); o != nil && len(o.Changes) == 0 && o.Say != "" {
-		before = &planner.Exchange{Ask: o.Ask, Said: o.Say} // it may have asked something
+	var before []planner.Exchange
+	if o := h.offerFor(start); o != nil && (len(o.Changes) > 0 || o.Say != "") {
+		// An answer to its question, or "not that, something with fish".
+		before = append(slices.Clone(o.before), o.Exchange(o.Ask))
+		before = before[max(0, len(before)-talkMax):]
 	}
 	h.mu.Lock()
 	busy := len(h.drafting) > 0 || len(h.changing) > 0
@@ -96,7 +110,7 @@ func (h *Handler) askChange(w http.ResponseWriter, r *http.Request, _ *session) 
 			h.changeFailed[start] = true
 			return
 		}
-		h.offers[start] = &offer{ID: NewToken(), Ask: ask, Proposal: x, made: time.Now()}
+		h.offers[start] = &offer{ID: NewToken(), Ask: ask, Proposal: x, before: before, made: time.Now()}
 	}()
 	back("")
 }
@@ -109,7 +123,7 @@ func (h *Handler) answerChange(w http.ResponseWriter, r *http.Request, _ *sessio
 	start := d.Format(dateOnly)
 	back := func(q string) { h.redirect(w, r, "/week/"+start+q, http.StatusSeeOther) }
 	h.mu.Lock()
-	o := h.offers[start]
+	o := h.liveOffer(start)
 	if o != nil && o.ID == r.PostForm.Get("offer") {
 		delete(h.offers, start) // taken out first: two taps make one change
 	} else {
@@ -122,15 +136,17 @@ func (h *Handler) answerChange(w http.ResponseWriter, r *http.Request, _ *sessio
 	case r.PostForm.Get("answer") != "yes":
 		back("#change")
 	default:
-		err := h.Planner.ApplyChange(r.Context(), start, o.Proposal)
+		err := h.Planner.ApplyChange(r.Context(), start, h.Now().Format(dateOnly), o.Proposal)
 		if err == nil {
 			back("?m=swapped")
 			return
 		}
 		h.Log.Error("making a proposed change", "err", err)
-		if errors.Is(err, planner.ErrStale) {
-			back("?c=stale#change")
-			return
+		for is, c := range map[error]string{planner.ErrStale: "stale", planner.ErrPast: "gone", planner.ErrUnsure: "unsure"} {
+			if errors.Is(err, is) {
+				back("?c=" + c + "#change")
+				return
+			}
 		}
 		h.mu.Lock()
 		if h.offers[start] == nil {

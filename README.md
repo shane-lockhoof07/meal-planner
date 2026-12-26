@@ -38,7 +38,8 @@ after it was cooked. "Cook ahead" lists what to make in one go.
 "something quick on Tuesday, we're out of rice". The model searches your recipes and tries
 changes; one that breaks a rule (the day's minutes, a repeat, something to avoid, a weekly
 target the week now meets) is refused, and it looks for another. You see what it proposes
-and accept it or not: nothing changes in Mealie before that. To plan something against the
+and accept it, turn it down or ask for something else: nothing changes in Mealie before you
+accept. Meals that trade places keep the amounts and notes you set on them. To plan something against the
 rules, change the meal yourself. `MEALS_CHANGE_MODEL` picks a different model for this; it
 must be able to call tools. Update the groceries afterwards if they are listed already.
 

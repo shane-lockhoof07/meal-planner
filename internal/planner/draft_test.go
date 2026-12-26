@@ -32,6 +32,7 @@ type home struct {
 	next     int64
 	writes   int
 	failAt   int // the write that fails; 0 = none
+	loseAt   int // the write that is made, but whose reply is lost
 	imports  []string
 	model    func(prompt string) string                     // the model's answer; nil = model-hub is down
 	turns    func(msgs []modelhub.Message) modelhub.Message // a model that calls tools
@@ -79,6 +80,10 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e := entry()
 		e.ID, e.GroupID, e.UserID = h.next, "g", "u"
 		h.entries[e.ID] = e
+		if h.writes == h.loseAt {
+			http.Error(w, "lost", http.StatusBadGateway)
+			return
+		}
 		reply(e)
 	case strings.HasPrefix(path, "/api/households/mealplans/"):
 		if _, ok := h.entries[id]; !ok {
@@ -92,10 +97,13 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.Method == http.MethodDelete {
 			delete(h.entries, id)
-			reply(map[string]any{})
+		} else {
+			h.entries[id] = entry()
+		}
+		if h.writes == h.loseAt {
+			http.Error(w, "lost", http.StatusBadGateway)
 			return
 		}
-		h.entries[id] = entry()
 		reply(h.entries[id])
 	case path == "/api/recipes":
 		items := []mealie.Recipe{}

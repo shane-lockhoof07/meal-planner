@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"meal-planner/internal/mealie"
 	"meal-planner/internal/planner"
@@ -36,6 +37,38 @@ func (s *site) withModel(turns ...string) {
 	sealed, _ := s.h.Planner.Keys.Seal(planner.ConnectionContext("model-hub"), "x")
 	if err := s.h.Store.SetConnection(context.Background(), "model-hub", sealed); err != nil {
 		s.t.Fatal(err)
+	}
+}
+
+func TestAFollowUpAndAnOldProposal(t *testing.T) {
+	s := setup(t)
+	const week = "/week/2026-12-20"
+	s.plan[1] = mealie.Entry{ID: 1, Date: "2026-12-21", Type: "dinner", RecipeID: "a", RecipeScale: 1.5}
+	b := s.signIn()
+	propose := `{"content":"This?","tool_calls":[{"function":{"name":"change_meal","arguments":{"meal":"mon-dinner","recipe":3}}}]}`
+	s.withModel(propose, `{"content":""}`, `{"content":"Which night?"}`, propose, `{"content":""}`)
+	for _, text := range []string{"not that on Monday", "something else", "Monday"} {
+		b.do("POST", week+"/change", url.Values{"text": {text}})
+		s.h.Wait()
+	}
+	o := s.h.offers["2026-12-20"]
+	if o == nil || len(o.before) != 2 || o.before[0].Ask != "not that on Monday" || !strings.Contains(o.before[0].Said, "Monday dinner: Dish <c>") || o.before[1].Said != "Which night?" {
+		t.Fatalf("%+v", o)
+	}
+	accept := func() string {
+		_, _, h := b.do("POST", week+"/change/answer", url.Values{"offer": {o.ID}, "answer": {"yes"}})
+		return h.Get("Location")
+	}
+	now := s.h.Now
+	s.h.Now = func() time.Time { return now().AddDate(0, 0, 4) } // the Tuesday after
+	if l := accept(); !strings.Contains(l, "c=gone") {
+		t.Error("a meal that's past:", l)
+	}
+	s.h.Now = now
+	o.made = o.made.Add(-offerLife - time.Minute)
+	s.h.offers["2026-12-20"] = o
+	if l := accept(); !strings.Contains(l, "c=old") || s.plan[1].RecipeID != "a" {
+		t.Error("an old proposal:", l)
 	}
 }
 

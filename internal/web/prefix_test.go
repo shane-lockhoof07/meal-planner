@@ -42,3 +42,14 @@ func TestPrefix(t *testing.T) {
 		t.Fatalf("lookalike prefix: %d", w.Code)
 	}
 }
+
+func TestPrefixInTheRefresh(t *testing.T) {
+	for _, prefix := range []string{"", "/meal-planner"} {
+		h := &Handler{Prefix: prefix, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		w := httptest.NewRecorder()
+		h.render(w, http.StatusOK, "week", page{Refresh: 5, Week: "2026-12-20", Changing: true})
+		if want := `content="5;url=` + prefix + `/week/2026-12-20#change"`; !strings.Contains(w.Body.String(), want) {
+			t.Errorf("no %s in\n%s", want, w.Body.String()[:400])
+		}
+	}
+}

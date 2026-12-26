@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,13 +206,13 @@ func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, er
 // SetMeal puts a recipe in a slot, or clears it ("" with a title such as
 // "Eating out"). A person asked for this, so it may replace anything.
 func (p *Planner) SetMeal(ctx context.Context, start, slot, recipeID, title string) error {
-	return p.setMeals(ctx, start, []MealChange{{Slot: slot, RecipeID: recipeID, Title: title}}, false)
+	return p.setMeals(ctx, start, []MealChange{{Slot: slot, RecipeID: recipeID, Title: title}}, nil)
 }
 
-// setMeals makes several changes, or none: if one fails, those before it are
-// put back. asSeen refuses if a meal is no longer what it was when the change
-// was proposed.
-func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChange, asSeen bool) error {
+// setMeals makes several changes, or none: if anything fails, what was written
+// is put back. With the proposal they come from, it refuses if the week has
+// changed so that they no longer fit.
+func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChange, from *Proposal) error {
 	p.busy.Lock() // changes are short: wait for the one under way
 	defer p.busy.Unlock()
 	w, err := p.readWeek(ctx, start)
@@ -224,48 +225,68 @@ func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChan
 		if i < 0 {
 			return fmt.Errorf("no such meal: %q", c.Slot)
 		}
-		if asSeen && w.print(i) != c.Was {
+		if from != nil && w.print(i) != c.Was {
 			return ErrStale
 		}
-		s := plan.Slots[i]
+		slots[n] = i
+	}
+	var now, after []*plan.Recipe
+	moves := map[int]int{}
+	if from != nil {
+		if now, err = p.planned(ctx, w); err != nil {
+			return err
+		}
+		after, moves = append(after, now...), moved(now, slots, changes)
+	}
+	for n, c := range changes {
+		s := plan.Slots[slots[n]]
 		e := mealie.Entry{Date: w.date(s.Day), Type: s.Meal, Title: c.Title}
+		var r *plan.Recipe
 		if c.RecipeID != "" {
-			r, ok := w.byID[c.RecipeID]
-			if !ok {
+			j, trades := moves[n]
+			if k, ok := w.byID[c.RecipeID]; ok {
+				r = &w.recipes[k]
+			} else if trades {
+				r = now[j] // not a main course, but they planned it
+			} else {
 				return errors.New("that recipe isn't in Mealie any more")
 			}
-			e.Title, e.RecipeID, e.RecipeScale = "", c.RecipeID, plan.Scale(s, w.settings.Servings, w.recipes[r].Servings)
+			e.Title, e.RecipeID, e.RecipeScale = "", c.RecipeID, plan.Scale(s, w.settings.Servings, r.Servings)
+			if trades {
+				// A meal that moves takes along what somebody set on it. The
+				// planner's own amount is worked out again for the new day.
+				old := w.entries[j]
+				e.Title, e.Text = old.Title, old.Text
+				if _, mine := w.mine(plan.Slots[j].Key); !mine && old.RecipeScale > 0 {
+					e.RecipeScale = old.RecipeScale
+				}
+			}
 		} else if strings.TrimSpace(c.Title) == "" {
 			return errors.New("say what happens instead")
 		}
-		slots[n], entries[n] = i, e
+		entries[n] = e
+		if from != nil {
+			after[slots[n]] = r
+		}
 	}
-	var undo []func(context.Context) error
+	if from != nil {
+		// Another meal may have changed since, and the rules look at them all.
+		for _, x := range plan.Breaks(w.settings, now, after) {
+			if !slices.Contains(from.Broken, x) {
+				return ErrStale
+			}
+		}
+	}
 	for n, e := range entries {
-		old, taken := w.entries[slots[n]]
-		if taken {
+		if old, taken := w.entries[slots[n]]; taken {
 			e.ID, e.GroupID, e.UserID = old.ID, old.GroupID, old.UserID
-			e, err = p.Mealie.UpdateEntry(ctx, w.token, e)
+			e, err = p.updateEntry(ctx, w, old, e)
 		} else {
-			e, err = p.Mealie.CreateEntry(ctx, w.token, e)
+			e, err = p.createEntry(ctx, w, e)
 		}
 		if err != nil {
-			c, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-			defer done()
-			for _, back := range undo {
-				if e := back(c); e != nil {
-					p.Log.Error("putting a meal back", "err", e)
-				}
-			}
-			return err
+			return p.putBack(ctx, w, err)
 		}
-		undo = append(undo, func(ctx context.Context) error {
-			if taken {
-				_, err := p.Mealie.UpdateEntry(ctx, w.token, old)
-				return err
-			}
-			return p.Mealie.DeleteEntry(ctx, w.token, e.ID)
-		})
 		entries[n] = e
 	}
 	// From now on they're theirs: a new draft won't touch them. The old records
@@ -292,7 +313,25 @@ func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChan
 			want[sl.Key] = wanted{x, w.made[sl.Key].Why, w.made[sl.Key].Requested}
 		}
 	}
-	return p.write(ctx, w, want, meals)
+	if err := p.write(ctx, w, want, meals); err != nil {
+		return p.putBack(ctx, w, err)
+	}
+	return nil
+}
+
+// moved finds the changes that bring a recipe from another meal that changes
+// too: which change, and the slot it comes from.
+func moved(now []*plan.Recipe, slots []int, changes []MealChange) map[int]int {
+	out, taken := map[int]int{}, map[int]bool{}
+	for n, c := range changes {
+		for m, j := range slots {
+			if c.RecipeID != "" && m != n && !taken[j] && now[j] != nil && now[j].ID == c.RecipeID && changes[m].RecipeID != c.RecipeID {
+				out[n], taken[j] = j, true
+				break
+			}
+		}
+	}
+	return out
 }
 
 // UpdateGroceries runs the grocery list again, as the weekly step does.

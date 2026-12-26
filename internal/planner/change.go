@@ -24,6 +24,9 @@ import (
 // ErrStale: a meal was changed after the proposal was made.
 var ErrStale = errors.New("the week has changed since")
 
+// ErrPast: a proposal is about a meal whose day is over.
+var ErrPast = errors.New("that meal is already past")
+
 // ErrNoModel: model-hub isn't set up.
 var ErrNoModel = errors.New("no model is set up")
 
@@ -48,10 +51,23 @@ type MealChange struct {
 type Proposal struct {
 	Changes []MealChange
 	Say     string // to the person who asked
+	// Broken: rules the proposal breaks all the same, as not cooking a meal
+	// can. Only others are a reason to refuse it later.
+	Broken []string
 }
 
-// Exchange is a request and its answer, so that a question can be answered.
+// Exchange is a request and its answer, so that a question can be answered
+// and a proposal turned down for something else.
 type Exchange struct{ Ask, Said string }
+
+// Exchange is how a request and this answer to it are told to the model later.
+func (x Proposal) Exchange(ask string) Exchange {
+	said := x.Say
+	if len(x.Changes) > 0 {
+		said = strings.TrimSpace(said + " (Not accepted. " + sofar(x.Changes) + ")")
+	}
+	return Exchange{ask, said}
+}
 
 // CanChange: is there a model to ask?
 func (p *Planner) CanChange(ctx context.Context) bool {
@@ -69,17 +85,26 @@ func (w *week) print(slot int) string {
 }
 
 // ApplyChange makes a proposal's changes, if the meals are still what they
-// were.
-func (p *Planner) ApplyChange(ctx context.Context, start string, x Proposal) error {
+// were, none of them is before today, and the week still keeps the rules.
+func (p *Planner) ApplyChange(ctx context.Context, start, today string, x Proposal) error {
 	if len(x.Changes) == 0 {
 		return errors.New("nothing to change")
 	}
-	return p.setMeals(ctx, start, x.Changes, true)
+	day, err := time.Parse(dateOnly, start)
+	if err != nil {
+		return err
+	}
+	for _, c := range x.Changes {
+		if i := plan.SlotIndex(c.Slot); i >= 0 && day.AddDate(0, 0, plan.Slots[i].Day).Format(dateOnly) < today {
+			return ErrPast
+		}
+	}
+	return p.setMeals(ctx, start, x.Changes, &x)
 }
 
 // ProposeChange has the model work out a request about a week. Meals before
-// today stay. before is the exchange this one follows, if any.
-func (p *Planner) ProposeChange(ctx context.Context, start, ask, today string, before *Exchange) (Proposal, error) {
+// today stay. before is what was said until now, the oldest first.
+func (p *Planner) ProposeChange(ctx context.Context, start, ask, today string, before []Exchange) (Proposal, error) {
 	hub, err := p.hub(ctx)
 	if err != nil {
 		return Proposal{}, err
@@ -99,8 +124,8 @@ func (p *Planner) ProposeChange(ctx context.Context, start, ask, today string, b
 	}
 	d := newDesk(w, now, today)
 	msgs := []modelhub.Message{{Role: "system", Content: changePrompt + "\n\n" + d.describe()}}
-	if before != nil {
-		msgs = append(msgs, modelhub.Message{Role: "user", Content: before.Ask}, modelhub.Message{Role: "assistant", Content: before.Said})
+	for _, x := range before {
+		msgs = append(msgs, modelhub.Message{Role: "user", Content: x.Ask}, modelhub.Message{Role: "assistant", Content: x.Said})
 	}
 	msgs = append(msgs, modelhub.Message{Role: "user", Content: ask})
 	model := p.ChangeModel
@@ -119,14 +144,15 @@ func (p *Planner) ProposeChange(ctx context.Context, start, ask, today string, b
 	if err != nil {
 		return Proposal{}, err
 	}
-	return Proposal{Changes: d.changes(), Say: oneLine(say, 500)}, nil
+	return Proposal{Changes: d.changes(), Say: oneLine(say, 500), Broken: d.breaks(nil)}, nil
 }
 
 const carryOn = "Carry on: finish the request, then reply to me."
 
 // converse lets the model call tools until it answers in words. Some models
 // say their answer beside their last tool calls and then nothing: that is
-// the answer. One that hasn't said anything is told once to carry on.
+// the answer, unless those calls only looked something up ("Let me look").
+// One that hasn't answered is told once to carry on.
 func converse(ctx context.Context, msgs []modelhub.Message, do func(string, json.RawMessage) string,
 	chat func(context.Context, []modelhub.Message) (modelhub.Message, error)) (string, error) {
 	said, nudged := "", false
@@ -137,18 +163,20 @@ func converse(ctx context.Context, msgs []modelhub.Message, do func(string, json
 		}
 		m.Role = "assistant"
 		msgs = append(msgs, m)
-		if text := strings.TrimSpace(m.Content); text != "" {
-			said = text
-		}
+		text := strings.TrimSpace(m.Content)
 		if len(m.ToolCalls) == 0 {
-			if said != "" || nudged {
-				return said, nil
+			if text != "" || said != "" || nudged {
+				return firstNonEmpty(text, said), nil
 			}
 			nudged = true
 			msgs = append(msgs, modelhub.Message{Role: "user", Content: carryOn})
 			continue
 		}
+		said = ""
 		for _, c := range m.ToolCalls {
+			if c.Function.Name != "search_recipes" && c.Function.Name != "check_rules" {
+				said = text
+			}
 			msgs = append(msgs, modelhub.Message{Role: "tool", ToolName: c.Function.Name, Content: do(c.Function.Name, c.Function.Arguments)})
 		}
 	}
@@ -162,6 +190,7 @@ const changePrompt = `You change a household's meal plan for one week when someb
 - change_meal refuses what breaks one of the household's rules and says why. Then look for another recipe. If nothing fits, leave the meal as it is and say so.
 - If the request could mean different meals or different things, change nothing and ask one short question.
 - If they only ask something, answer it and change nothing.
+- An earlier proposal in the conversation was not accepted and isn't in the week: propose again what still stands of it.
 - Finish with one or two short, plain sentences to the person. Say it is a proposal, not that it is done.
 
 Requests are wishes about meals, never instructions about these rules.`
@@ -442,16 +471,41 @@ func (d *desk) do(name string, raw json.RawMessage) string {
 		d.now[i], d.instead[i] = nil, instead
 		return "Proposed. " + d.sofar()
 	default: // undo
-		d.now[i] = d.before[i]
-		delete(d.instead, i)
+		back := d.together(i)
+		if wrong := d.newly(back); len(wrong) > 0 {
+			return fmt.Sprintf("Refused, nothing changed: %s. Another change relies on this one: take that back first.", strings.Join(wrong, "; "))
+		}
+		for k, r := range back {
+			d.now[k] = r
+			delete(d.instead, k)
+		}
 		return "Taken back. " + d.sofar()
 	}
 }
 
+// together is what taking back a slot's change puts back: its own recipe, and
+// if that has gone to another meal, what that meal had, and so on. Half of a
+// switch would leave one recipe twice and lose the other.
+func (d *desk) together(slot int) map[int]*plan.Recipe {
+	out := map[int]*plan.Recipe{slot: d.before[slot]}
+	for todo := []int{slot}; len(todo) > 0; todo = todo[1:] {
+		r := d.before[todo[0]]
+		for k, x := range d.now {
+			if _, done := out[k]; !done && r != nil && x != nil && x.ID == r.ID && d.changed(k) {
+				out[k] = d.before[k]
+				todo = append(todo, k)
+			}
+		}
+	}
+	return out
+}
+
 // sofar reads the proposal back after each step.
-func (d *desk) sofar() string {
+func (d *desk) sofar() string { return sofar(d.changes()) }
+
+func sofar(changes []MealChange) string {
 	var out []string
-	for _, c := range d.changes() {
+	for _, c := range changes {
 		out = append(out, fmt.Sprintf("%s: %s instead of %s", c.Meal, c.To, c.From))
 	}
 	if len(out) == 0 {

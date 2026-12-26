@@ -15,6 +15,7 @@ import (
 type page struct {
 	Title, Notice, Error, Username, CSRF, Person, Version string
 	Refresh                                               int
+	Prefix                                                string // for the one link that isn't an href or action
 
 	Week, Prev, Next, Today, Slot string
 	Future, Drafting, Demo        bool
@@ -63,6 +64,7 @@ var pages = func() map[string]*template.Template {
 
 func (h *Handler) render(w http.ResponseWriter, status int, name string, p page) {
 	p.Demo = h.Demo
+	p.Prefix = h.Prefix
 	var b bytes.Buffer
 	if err := pages[name].Execute(&b, p); err != nil {
 		h.Log.Error("rendering", "page", name, "err", err)
@@ -92,7 +94,7 @@ const layoutHTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
-{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}};url=/week/{{.Week}}{{if .Changing}}#change{{end}}">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}};url={{.Prefix}}/week/{{.Week}}{{if .Changing}}#change{{end}}">
 {{end}}<title>{{.Title}} · meals</title>
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">

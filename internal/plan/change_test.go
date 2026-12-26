@@ -56,10 +56,35 @@ func TestFoodsAreFoundByNameAndByGroup(t *testing.T) {
 			t.Errorf("%q: %v, want %v", food, got, want)
 		}
 	}
+	for _, c := range []struct {
+		in, food string
+		want     bool
+	}{
+		{"eggplant", "egg", false}, {"egg", "eggs", true}, {"nutmeg", "nuts", false}, {"coconut milk", "nut", false}, {"walnut", "nuts", true},
+		{"graham cracker", "ham", false}, {"anchovy", "anchovies", true}, {"anchovies", "anchovy", true}, {"strawberry", "strawberries", true},
+		{"blueberries", "berries", true}, {"radish", "radishes", true}, {"boneless chicken thigh", "chicken thighs", true}, {"bay leaf", "bay leaves", true},
+		{"oyster", "seafood", true}, {"goat cheese", "meat", false}, {"goat cheese", "dairy", true}, {"goat", "meat", true}, {"oyster sauce", "meat", true},
+		{"oyster mushroom", "meat", false}, {"worcestershire sauce", "meat", true},
+	} {
+		if got := (Recipe{Foods: []string{c.in}}).HasFood(c.food); got != c.want {
+			t.Errorf("%q in %q: %v", c.food, c.in, got)
+		}
+	}
 	if (Recipe{Foods: []string{"vegetable broth", "tofu"}}).MeatFree() == false {
 		t.Error("vegetable broth isn't meat")
 	}
 	if !(Recipe{Foods: []string{"cream cheese"}}).HasFood("dairy") {
 		t.Error("cream cheese is dairy")
+	}
+}
+
+func TestMovingARepeatIsNoNewRepeat(t *testing.T) {
+	curry, soup, cod := dishOf("Curry", 20), dishOf("Soup", 20), dishOf("Cod", 20)
+	before := slotsOf(nil, nil, curry, soup, nil, curry)
+	if got := Breaks(Settings{}, before, slotsOf(nil, nil, soup, curry, nil, curry)); len(got) != 0 {
+		t.Error("moving one of two:", got)
+	}
+	if got := Breaks(Settings{}, before, slotsOf(nil, nil, curry, curry, cod, curry)); len(got) != 1 {
+		t.Error("a third:", got)
 	}
 }
