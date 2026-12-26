@@ -357,3 +357,32 @@ func TestMergesAnOlderList(t *testing.T) {
 		}
 	}
 }
+
+// A list from before "minced ginger" was known to be ginger: what was ticked
+// stays ticked and isn't asked for again, and the rest becomes one item.
+func TestNewWordingsKeepTheList(t *testing.T) {
+	for _, ticked := range []bool{false, true} {
+		f, l := withList(t)
+		l.foods = map[string]float64{"minced ginger": 1}
+		run(t, f)
+		ctx := context.Background()
+		items, err := f.p.Store.GroceryItems(ctx, testWeek)
+		if err != nil || len(items) != 1 {
+			t.Fatal(items, err)
+		}
+		// As the version before wrote it.
+		g := items["food:ginger"]
+		if err := f.p.Store.ForgetGroceryItem(ctx, testWeek, g.Key); err != nil {
+			t.Fatal(err)
+		}
+		g.Key = "food:minced ginger"
+		if err := f.p.Store.SaveGroceryItem(ctx, testWeek, g); err != nil {
+			t.Fatal(err)
+		}
+		l.tasks[g.TaskID]["done"] = ticked
+		r := run(t, f)
+		if len(l.tasks) != 1 || r.Created != 0 || r.Removed != 0 || (r.LeftAlone == 1) != ticked {
+			t.Errorf("ticked %v: %+v, %d tasks", ticked, r, len(l.tasks))
+		}
+	}
+}

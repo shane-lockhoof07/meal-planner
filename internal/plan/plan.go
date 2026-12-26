@@ -158,6 +158,7 @@ type solver struct {
 	prefer, avoid []string
 	solo          [][]float64 // what a recipe costs in a slot by itself
 	open          []int       // slots to fill
+	pickCost      []float64   // what it costs not to follow the model there
 }
 
 // Solve fills the open slots as well as the recipes allow.
@@ -190,7 +191,9 @@ func newSolver(p Problem) *solver {
 			row[j] = s.alone(Slots[i], r)
 		}
 		s.solo = append(s.solo, row)
+		s.pickCost = append(s.pickCost, 8)
 	}
+	s.doubtPicks()
 	return s
 }
 
@@ -255,7 +258,7 @@ func (s *solver) cost(a Plan) float64 {
 				c += s.solo[i][a[i]]
 			}
 			if want, ok := s.Picks[i]; ok && want != a[i] {
-				c += 8
+				c += s.pickCost[i]
 			}
 		}
 		r := s.at(a, i)
@@ -269,19 +272,9 @@ func (s *solver) cost(a Plan) float64 {
 		if r.Suggested {
 			suggested++
 		}
-		for j := 0; j < i; j++ {
-			o := s.at(a, j)
-			if o == nil || o.ID == r.ID || Slots[i].Batch == "" || Slots[i].Batch != Slots[j].Batch {
-				continue
-			}
-			// Cooked once, eaten twice.
-			if r.Protein != "" && r.Protein == o.Protein {
-				c -= 3
-			}
-			if r.Grain != "" && r.Grain == o.Grain {
-				c -= 2
-			}
-		}
+	}
+	for _, b := range batches {
+		c += s.batchCost(a, b)
 	}
 	for _, n := range uses {
 		c += 30 * float64((n-1)*(n-1))

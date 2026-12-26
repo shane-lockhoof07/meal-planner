@@ -85,6 +85,7 @@ func TestTargets(t *testing.T) {
 
 func rec(id, protein, grain string, features ...string) Recipe {
 	r := Recipe{ID: id, Name: id, Protein: protein, Grain: grain, Features: map[string]bool{}, Minutes: 25}
+	r.Staples = staplesIn([]string{protein, grain})
 	for _, f := range features {
 		r.Features[f] = true
 	}

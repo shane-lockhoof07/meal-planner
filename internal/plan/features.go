@@ -17,6 +17,7 @@ type Recipe struct {
 	Minutes        int     // 0 = not written down
 	Features       map[string]bool
 	Protein, Grain string
+	Staples        []string // what of it can be cooked ahead: see StapleOf
 	Foods          []string // lower case
 	Labels         []string // categories and tags, lower case
 	Unparsed       int      // ingredient lines Mealie hasn't split up
@@ -106,6 +107,7 @@ func Describe(r mealie.Recipe) Recipe {
 		}
 	}
 	out.features(out.Foods)
+	out.Staples = staplesIn(out.Foods)
 	return out
 }
 

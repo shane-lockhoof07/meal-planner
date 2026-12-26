@@ -149,7 +149,7 @@ const systemPrompt = `You plan a household's dinners for one week, built around 
 
 Choose one recipe from the numbered list for every open meal. Rules:
 - Use only numbers from the list. Use a recipe once.
-- Batch A (Sunday to Tuesday dinner) shares staples cooked on Sunday; batch B (Wednesday to Friday dinner) shares staples cooked on Wednesday. Within a batch, prefer recipes with the same protein or grain, prepared in different ways or cuisines.
+- Batch A (Sunday to Tuesday dinner) shares staples cooked on Sunday; batch B (Wednesday to Friday dinner) shares staples cooked on Wednesday. At least two dinners of a batch, and all three where possible, must have the same "cook ahead" staple, prepared in different ways or cuisines. Fish is cooked fresh and doesn't count: pair fish dinners by a grain or potatoes.
 - Meet the weekly targets. Meals already planned count towards them.
 - Keep to the time limit of a meal where you can.
 - Avoid what was eaten lately. Give recipes marked NEW a chance.
@@ -248,6 +248,9 @@ func traits(r plan.Recipe) string {
 	}
 	if r.Grain != "" {
 		t = append(t, "starch: "+r.Grain)
+	}
+	if len(r.Staples) > 0 {
+		t = append(t, "cook ahead: "+strings.Join(r.Staples, " + "))
 	}
 	for _, f := range plan.Features {
 		if r.Features[f] {

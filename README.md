@@ -19,7 +19,13 @@ Requests are ordinary tasks in a Vikunja project called "Meal requests"
 Nine meals a week are cooked. Dinners from Sunday to Thursday are made double, for lunch
 the next day; Saturday and Sunday lunch are their own recipes. Staples are cooked on Sunday
 (for Sunday to Tuesday) and Wednesday (to Friday), so nothing is eaten more than three days
-after it was cooked. "Cook ahead" lists what to make in one go.
+after it was cooked.
+
+At least two dinners of each batch (Sunday to Tuesday, Wednesday to Friday), and all three
+where possible, share a staple to cook once: a protein or a carb, such as chicken, lentils,
+rice or potatoes. Fish is cooked fresh and doesn't count, so fish dinners share a carb.
+"Cook ahead" lists what to make in one go, and for which days. It's a strong wish, not a
+promise: what you plan or ask for comes first, and it takes recipes that have a staple in common.
 
 - Only main courses from your Mealie count; a category such as Dessert or Side Dish keeps a
   recipe out. Start with nine or so. Until there are enough, meals repeat at most once and
@@ -57,8 +63,10 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 - The same food is added up across recipes, with volumes and weights combined, and
   amounts are rounded up. Each item's description says which meals it's for.
 - Different names for the same food count as one ("jalapeño", "jalapeño pepper"; "scallion",
-  "green onion"); the description shows a recipe's own wording. The names it knows are in
-  [names.go](internal/grocery/names.go); for others, merge the two foods in Mealie.
+  "green onion"), and so do kitchen work and details that don't change what you buy ("yellow
+  onions, diced"; "canned black beans"). Canned and fresh tomatoes, dried and fresh herbs, or
+  dried and canned beans stay apart. The description shows a recipe's own wording. The names it
+  knows are in [names.go](internal/grocery/names.go) and [same.go](internal/grocery/same.go); for others, merge the two foods in Mealie.
 - Cooked amounts ("3 cups cooked rice") become what you buy, for common foods.
 - Items are in aisle order, by Mealie's food labels. Seasonings, oils, baking goods,
   small amounts of condiments and foods marked "on hand" in Mealie share one
