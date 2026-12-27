@@ -30,6 +30,9 @@ promise: what you plan or ask for comes first, and it takes recipes that have a 
 - Only main courses from your Mealie count; a category such as Dessert or Side Dish keeps a
   recipe out. Start with nine or so. Until there are enough, meals repeat at most once and
   the rest stay open.
+- Meals that share ingredients are preferred, above all fresh ones, so the grocery list
+  stays short. How much that matters is a setting; the page says how many different things
+  the week takes. It never makes a meal come back more often.
 - The rules choose: not eaten lately, weekly targets ("fish>=2 dinners, red_meat<=1"),
   what to prefer and avoid, time on weeknights, shared staples. All are soft. What a recipe
   contains is guessed from its ingredients' names, so treat the targets as a guide, **not as
@@ -77,9 +80,11 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
   dried and canned beans stay apart. The description shows a recipe's own wording. The names it
   knows are in [names.go](internal/grocery/names.go) and [same.go](internal/grocery/same.go); for others, merge the two foods in Mealie.
 - Cooked amounts ("3 cups cooked rice") become what you buy, for common foods.
+- Salt and pepper are never on it, nor is anything else you name in the settings.
 - Items are in aisle order, by Mealie's food labels. Seasonings, oils, baking goods,
   small amounts of condiments and foods marked "on hand" in Mealie share one
-  "Check at home" item. For foods without a label it goes by the name, for common ones.
+  "Check at home" item, with a box to tick for each. Ticks stay when the list is updated.
+  For foods without a label it goes by the name, for common ones.
 - Lemon and lime juice are bought as fruit.
 - Ingredient lines Mealie only has as text are split into amount and food first, with
   Mealie's own parser; this changes the recipe in Mealie. It can misread some, so look

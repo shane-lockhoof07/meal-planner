@@ -288,13 +288,13 @@ func TestWeek(t *testing.T) {
 func TestSettingsAndPassword(t *testing.T) {
 	s := setup(t)
 	b, other := s.signIn(), s.signIn()
-	form := url.Values{"servings": {"4"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"1"},
+	form := url.Values{"servings": {"4"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"1"}, "fewer_items": {"3"}, "never_buy": {"salt, sumac"},
 		"targets": {"fish>=2 dinners"}, "feeds": {"https://a.example/feed/\r\nhttps://b.example/feed/"}}
 	if code, _, _ := b.do("POST", "/settings", form); code != http.StatusSeeOther {
 		t.Fatal(code)
 	}
 	st, err := s.h.Planner.Settings(context.Background())
-	if err != nil || st.Servings != 4 || len(st.FeedList()) != 2 || st.Targets != "fish>=2 dinners" {
+	if err != nil || st.Servings != 4 || len(st.FeedList()) != 2 || st.Targets != "fish>=2 dinners" || st.FewerItems != 3 || st.NeverBuy != "salt, sumac" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	form.Set("targets", "unicorns>=2")

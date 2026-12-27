@@ -23,6 +23,7 @@ type Recipe struct {
 	Unparsed       int      // ingredient lines Mealie hasn't split up
 	DaysAgo        int      // since it was last planned; 0 = not lately
 	Suggested      bool     // a new one, on trial
+	Buys           []Buy    // what it puts on the grocery list
 }
 
 // Features a target, preference or aversion can name.

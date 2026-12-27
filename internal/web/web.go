@@ -558,7 +558,8 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *sessio
 	}
 	st := plan.Settings{Servings: num("servings"), WeeknightMin: num("weeknight_min"), ReheatMin: num("reheat_min"),
 		Targets: strings.TrimSpace(f.Get("targets")), Prefer: strings.TrimSpace(f.Get("prefer")), Avoid: strings.TrimSpace(f.Get("avoid")),
-		Note: strings.TrimSpace(f.Get("note")), MaxSuggestions: num("max_suggestions"), Feeds: strings.Join(strings.Fields(f.Get("feeds")), "\n")}
+		Note: strings.TrimSpace(f.Get("note")), MaxSuggestions: num("max_suggestions"), Feeds: strings.Join(strings.Fields(f.Get("feeds")), "\n"),
+		NeverBuy: strings.TrimSpace(f.Get("never_buy")), FewerItems: num("fewer_items")}
 	if bad == nil {
 		bad = st.Check()
 	}

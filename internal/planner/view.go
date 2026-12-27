@@ -44,6 +44,7 @@ type WeekView struct {
 	Draft    *store.Draft
 	Unparsed []string // planned recipes whose ingredients can't be added up
 	Recipes  int
+	ToBuy    int // different foods on the grocery list, about
 }
 
 // View reads a week for the web page.
@@ -58,7 +59,7 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 		return v, err
 	}
 	v.Recipes = len(w.recipes)
-	v.Targets = plan.Check(w.settings, now)
+	v.Targets, v.ToBuy = plan.Check(w.settings, now), plan.ToBuy(now)
 	if d, err := p.Store.Draft(ctx, start); err == nil {
 		v.Draft = &d
 	} else if !errors.Is(err, store.ErrNotFound) {

@@ -43,6 +43,7 @@ var funcs = template.FuncMap{
 	},
 	"recipe":   func(base, slug string) string { return base + "/g/home/r/" + url.PathEscape(slug) },
 	"features": func() string { return strings.Join(plan.Features, ", ") },
+	"levels":   func() []string { return []string{"Not at all", "A little", "Quite", "A lot"} },
 	"listOf":   func(p page, l []planner.Choice) listView { return listView{p, l} },
 	"slots": func(d planner.Day) []slotView {
 		return []slotView{{"Lunch", d.Lunch}, {"Dinner", d.Dinner}}
@@ -194,6 +195,7 @@ const weekHTML = `{{define "body"}}
   <form method="post" action="/week/{{$p.Week}}/groceries"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button class="second">Update the grocery list</button></form>
 </div>
 <p class="hint">{{if $p.Future}}A new draft keeps the meals you chose and what was asked for. {{end}}Updating the list leaves alone what you changed, ticked or deleted.</p>
+{{if .ToBuy}}<p class="hint">These meals take about {{.ToBuy}} different things to buy, besides what to check at home.</p>{{end}}
 </section>
 {{end}}
 
@@ -289,6 +291,13 @@ const settingsHTML = `{{define "body"}}
 <label>Anything else the model should know <textarea name="note" rows="3" maxlength="600">{{.Note}}</textarea></label>
 </section>
 <section>
+<h2>Groceries</h2>
+<label>A short grocery list matters
+  <select name="fewer_items">{{range $n, $l := levels}}<option value="{{$n}}"{{if eq $n $.Settings.FewerItems}} selected{{end}}>{{$l}}</option>{{end}}</select></label>
+<p class="hint">The more it matters, the more the plan favours meals that share ingredients over a wider choice.</p>
+<label>Never on the list <input name="never_buy" value="{{.NeverBuy}}" placeholder="salt, black pepper"></label>
+</section>
+<section>
 <h2>New recipes</h2>
 <label>At most this many a week (0 = none) <input type="number" name="max_suggestions" min="0" max="5" value="{{.MaxSuggestions}}" required></label>
 <label>Recipe sites' RSS feeds, one per line <textarea name="feeds" rows="5" spellcheck="false">{{.Feeds}}</textarea></label>
@@ -325,7 +334,7 @@ nav { display: flex; gap: 1rem; align-items: center; }
 nav a { color: var(--fg); text-decoration: none; }
 main { max-width: 64rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
 main a { color: var(--accent); }
-a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1.1rem; margin: 1rem 0; }
 h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0 .6rem; }
 .weeknav { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -350,7 +359,7 @@ h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0
 .choices form { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 details > summary { cursor: pointer; }
 label { display: block; margin: .6rem 0; color: var(--dim); font-size: .9rem; }
-input, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; margin-top: .25rem; }
+input, textarea, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; margin-top: .25rem; }
 button { font: inherit; border: 1px solid var(--accent); border-radius: 8px; padding: .5rem .9rem; background: var(--accent); color: var(--on); cursor: pointer; }
 button.second { background: transparent; color: var(--accent); } button.small { padding: .4rem .9rem; font-size: .9rem; }
 button.link { background: none; border: 0; color: var(--dim); padding: 0; } button[disabled] { opacity: .5; cursor: default; }

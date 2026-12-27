@@ -77,7 +77,7 @@ func (p *Planner) draftNotice(ctx context.Context, now time.Time) error {
 
 // library reads every recipe with its ingredients. Details are kept in
 // memory until Mealie says the recipe changed.
-func (p *Planner) library(ctx context.Context, token string) ([]plan.Recipe, error) {
+func (p *Planner) library(ctx context.Context, token string, st plan.Settings) ([]plan.Recipe, error) {
 	all, err := p.Mealie.Recipes(ctx, token)
 	if err != nil {
 		return nil, err
@@ -105,11 +105,18 @@ func (p *Planner) library(ctx context.Context, token string) ([]plan.Recipe, err
 		if err != nil {
 			return nil, err
 		}
-		d := plan.Describe(full)
+		d := describe(full, st)
 		d.Suggested = state[r.ID] == "offered"
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// describe is a recipe for the rules, with what it adds to the grocery list.
+func describe(r mealie.Recipe, st plan.Settings) plan.Recipe {
+	d := plan.Describe(r)
+	d.Buys = grocery.Buys(r, st.Never()...)
+	return d
 }
 
 func tagged(r mealie.Recipe) bool {
@@ -241,7 +248,7 @@ func (p *Planner) readWeek(ctx context.Context, start string) (*week, error) {
 			}
 		}
 	}
-	lib, err := p.library(ctx, w.token)
+	lib, err := p.library(ctx, w.token, w.settings)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +277,7 @@ func (p *Planner) planned(ctx context.Context, w *week) ([]*plan.Recipe, error) 
 		if err != nil {
 			return nil, err
 		}
-		d := plan.Describe(full)
+		d := describe(full, w.settings)
 		out[i] = &d
 	}
 	return out, nil
