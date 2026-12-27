@@ -76,7 +76,7 @@ func (s *solver) basketCost(a Plan) float64 {
 		}
 		again := false
 		for _, id := range ids[:seen] {
-			again = again || id == r.ID
+			again = again || id == r.Dish()
 		}
 		if again {
 			for _, x := range list {
@@ -86,7 +86,7 @@ func (s *solver) basketCost(a Plan) float64 {
 			}
 			continue
 		}
-		ids[seen], lists[seen] = r.ID, list
+		ids[seen], lists[seen] = r.Dish(), list
 		seen++
 		for _, x := range list {
 			b.uses[x]++

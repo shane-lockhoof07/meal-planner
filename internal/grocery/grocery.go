@@ -30,6 +30,11 @@ type Meal struct {
 type Item struct {
 	Key, Title, HTML string
 	Foods            []string
+
+	Food  string // its name alone; "" = nothing to look for in a shop
+	Aisle string // by Mealie's label
+	Shelf string // where it is in the household's shop; "" = not known
+	Need  Need
 }
 
 type kind int
@@ -130,7 +135,11 @@ func Build(week time.Time, meals []Meal, never ...string) []Item {
 		if l.late && (l.aisle == "meat" || l.aisle == "seafood") {
 			h += "<p>Some of it is for Wednesday or later: freeze that part, and thaw it in the fridge the day before.</p>"
 		}
-		out = append(out, Item{Key: l.key, Title: l.title(), HTML: h + tag, Foods: l.foods})
+		it := Item{Key: l.key, Title: l.title(), HTML: h + tag, Foods: l.foods, Aisle: l.aisle, Need: l.need()}
+		if !l.unparsed {
+			it.Food = l.name
+		}
+		out = append(out, it)
 	}
 	if len(check) > 0 {
 		var names []string
@@ -532,6 +541,9 @@ func plural(n float64, unit string) string {
 	}
 	return s + "s"
 }
+
+// Number writes an amount with the fractions a kitchen uses.
+func Number(n float64) string { return number(n) }
 
 func number(n float64) string {
 	whole := math.Floor(n + 0.005)

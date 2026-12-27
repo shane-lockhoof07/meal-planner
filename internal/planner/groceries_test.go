@@ -294,7 +294,7 @@ func TestLongListAndRateLimit(t *testing.T) {
 func TestSplitsIngredientsFirst(t *testing.T) {
 	f, l := withList(t)
 	l.raw = true
-	if _, err := f.p.GroceryList(context.Background(), testWeek); err != nil || !l.raw {
+	if _, _, _, err := f.p.GroceryList(context.Background(), testWeek); err != nil || !l.raw {
 		t.Fatal("only showing the list changed the recipe:", err)
 	}
 	if run(t, f); l.raw || l.titles() != "2: Leeks, 2 | Onions, 2" {

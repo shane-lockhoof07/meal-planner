@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"meal-planner/internal/grocery"
 	"meal-planner/internal/plan"
 	"meal-planner/internal/planner"
 	"meal-planner/internal/schedule"
@@ -75,14 +76,18 @@ type Handler struct {
 	// By week: a change being worked out, one that failed, and what was proposed.
 	changing, changeFailed map[string]bool
 	offers                 map[string]*offer
-	wg                     sync.WaitGroup
+	// By week: versions of recipes being written, and how the last run went.
+	writing      map[string]bool
+	writingEnded map[string]string
+	wg           sync.WaitGroup
 }
 
 func New(st *store.Store, p *planner.Planner, log *slog.Logger) *Handler {
 	return &Handler{Store: st, Planner: p, Log: log, Base: context.Background(), Now: time.Now,
 		PerPerson: NewLimiter(5, time.Minute), Global: NewLimiter(20, 15*time.Second),
 		drafting: map[string]bool{}, failed: map[string]bool{},
-		changing: map[string]bool{}, changeFailed: map[string]bool{}, offers: map[string]*offer{}}
+		changing: map[string]bool{}, changeFailed: map[string]bool{}, offers: map[string]*offer{},
+		writing: map[string]bool{}, writingEnded: map[string]string{}}
 }
 
 // Strip takes the prefix off a request's path when it's there, so the page
@@ -132,6 +137,9 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /week/{week}/ingredients", h.auth(h.ingredients))
 	m.HandleFunc("POST /week/{week}/change", h.auth(h.askChange))
 	m.HandleFunc("POST /week/{week}/change/answer", h.auth(h.answerChange))
+	m.HandleFunc("POST /week/{week}/versions", h.auth(h.writeVersions))
+	m.HandleFunc("GET /version/{id}", h.auth(h.version))
+	m.HandleFunc("POST /version/{id}", h.auth(h.answerVersion))
 	m.HandleFunc("GET /week/{week}/{slot}", h.auth(h.choices))
 	m.HandleFunc("POST /week/{week}/{slot}", h.auth(h.swap))
 	m.HandleFunc("POST /requests", h.auth(h.request))
@@ -340,6 +348,7 @@ func (h *Handler) future(d time.Time) bool { return d.Format(dateOnly) > h.Now()
 
 var notices = map[string]string{
 	"swapped": "Changed. If the groceries are listed already, update them below.", "asked": "Added to the requests.",
+	"version": "Saved as a recipe of its own, and planned. If the groceries are listed already, update them below.", "declined": "Left as it was.",
 	"saved": "Saved. It counts from the next plan on.", "password": "Password changed.",
 	"busy": "The planner is busy. Try again in a few minutes.",
 }
@@ -378,6 +387,12 @@ func (h *Handler) showWeek(w http.ResponseWriter, r *http.Request, s *session, d
 		p.Offer = h.offerFor(start)
 		if p.Changing {
 			p.Refresh = 5
+		}
+		h.mu.Lock()
+		p.Writing, p.WritingEnded = h.writing[start], h.writingEnded[start]
+		h.mu.Unlock()
+		if p.Writing && p.Refresh == 0 {
+			p.Refresh = 15
 		}
 	}
 	v, err := h.Planner.View(r.Context(), start)
@@ -448,6 +463,9 @@ func (h *Handler) groceries(w http.ResponseWriter, r *http.Request, s *session) 
 	if res.LeftAlone > 0 {
 		msg += fmt.Sprintf(" %d left alone, because someone changed, ticked or deleted them.", res.LeftAlone)
 	}
+	if res.Priced > 0 {
+		msg += fmt.Sprintf(" About %s for %d of the %d items.", grocery.Dollars(res.Cents), res.Priced, res.Items)
+	}
 	h.showWeek(w, r, s, d, http.StatusOK, msg, "")
 }
 
@@ -488,6 +506,7 @@ func (h *Handler) choices(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	n := min(bestShown, len(all))
 	p.Best, p.Rest = all[:n], all[n:]
+	p.CanChange = !h.ended(d) && h.Planner.CanChange(r.Context())
 	h.render(w, http.StatusOK, "choices", p)
 }
 
@@ -559,7 +578,8 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *sessio
 	st := plan.Settings{Servings: num("servings"), WeeknightMin: num("weeknight_min"), ReheatMin: num("reheat_min"),
 		Targets: strings.TrimSpace(f.Get("targets")), Prefer: strings.TrimSpace(f.Get("prefer")), Avoid: strings.TrimSpace(f.Get("avoid")),
 		Note: strings.TrimSpace(f.Get("note")), MaxSuggestions: num("max_suggestions"), Feeds: strings.Join(strings.Fields(f.Get("feeds")), "\n"),
-		NeverBuy: strings.TrimSpace(f.Get("never_buy")), FewerItems: num("fewer_items")}
+		NeverBuy: strings.TrimSpace(f.Get("never_buy")), FewerItems: num("fewer_items"),
+		Versions: f.Get("versions") != "", KeepOut: strings.TrimSpace(f.Get("keep_out"))}
 	if bad == nil {
 		bad = st.Check()
 	}

@@ -127,7 +127,7 @@ func (s *solver) batchCost(a Plan, batch []int) float64 {
 	rs := buf[:0]
 	for _, i := range batch {
 		r := s.at(a, i)
-		if r != nil && !slices.ContainsFunc(rs, func(o *Recipe) bool { return o.ID == r.ID }) {
+		if r != nil && !slices.ContainsFunc(rs, func(o *Recipe) bool { return o.Dish() == r.Dish() }) {
 			rs = append(rs, r)
 		}
 	}

@@ -30,6 +30,7 @@ const (
 type Result struct {
 	Items                                int // what the week needs
 	Created, Updated, Removed, LeftAlone int
+	Cents, Priced                        int // about what it costs, for so many of the items
 }
 
 // groceries makes the list when it's due, once a week.
@@ -92,8 +93,11 @@ func (p *Planner) groceriesNotice(ctx context.Context, now time.Time) error {
 }
 
 // GroceryList works out the week's list without writing it anywhere.
-func (p *Planner) GroceryList(ctx context.Context, week string) ([]grocery.Item, error) {
-	return p.groceryList(ctx, week, p.Mealie.Recipe)
+func (p *Planner) GroceryList(ctx context.Context, week string) (items []grocery.Item, cents, priced int, err error) {
+	if items, err = p.groceryList(ctx, week, p.Mealie.Recipe); err != nil {
+		return nil, 0, 0, err
+	}
+	return p.shelve(ctx, items)
 }
 
 // splitRecipe reads a recipe, after having Mealie split any ingredient lines
@@ -205,6 +209,9 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 	ctx = vikunja.WaitOutLimits(ctx)
 	want, err := p.groceryList(ctx, week, p.splitRecipe)
 	if err != nil {
+		return res, err
+	}
+	if want, res.Cents, res.Priced, err = p.shelve(ctx, want); err != nil {
 		return res, err
 	}
 	token, proj, err := p.project(ctx, p.GroceriesProject)

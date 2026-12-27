@@ -81,6 +81,22 @@ func TestDemo(t *testing.T) {
 		t.Error(err)
 	}
 
+	// The version to look at can be used, and is a recipe of its own then.
+	all, err := st.Versions(ctx)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("%v %v", all, err)
+	}
+	x, err := p.Version(ctx, all[0].ID)
+	if err != nil || x.Stale || x.Meal != "Monday dinner" || len(x.After) != 5 {
+		t.Fatalf("%+v %v", x, err)
+	}
+	if err := p.AcceptVersion(ctx, all[0].ID, now.Format("2006-01-02")); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := p.View(ctx, next); err != nil || v.Days[1].Dinner.Name != "Chickpea curry (premade)" || v.Days[1].Dinner.Minutes != 15 {
+		t.Errorf("%+v %v", v.Days[1].Dinner, err)
+	}
+
 	// A database in use is left alone.
 	if err := Seed(ctx, p, now); err == nil {
 		t.Fatal("seeded a database that is in use")

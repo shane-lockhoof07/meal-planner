@@ -62,14 +62,19 @@ type Settings struct {
 	Feeds          string `json:"feeds"`           // recipe sites' RSS feeds, one per line
 	NeverBuy       string `json:"never_buy"`       // foods the grocery list leaves out, comma separated
 	FewerItems     int    `json:"fewer_items"`     // how much a short grocery list counts: 0 = not, 3 = a lot
+	Versions       bool   `json:"versions"`        // have the model write simpler and premade versions after a draft
+	KeepOut        string `json:"keep_out"`        // foods no such version may bring in, comma separated
 }
 
 func Defaults() Settings {
-	return Settings{Servings: 3, WeeknightMin: 45, ReheatMin: 30, NeverBuy: "salt, black pepper", FewerItems: 2}
+	return Settings{Servings: 3, WeeknightMin: 45, ReheatMin: 30, NeverBuy: "salt, black pepper", FewerItems: 2, Versions: true}
 }
 
 // Never lists the foods that are never put on the grocery list.
 func (s Settings) Never() []string { return split(s.NeverBuy) }
+
+// KeepOuts lists the foods a version of a recipe may not bring in.
+func (s Settings) KeepOuts() []string { return split(s.KeepOut) }
 
 // Check reports the first thing wrong with the settings.
 func (s Settings) Check() error {
@@ -277,7 +282,7 @@ func (s *solver) cost(a Plan) float64 {
 		if r == nil {
 			continue
 		}
-		uses[r.ID]++
+		uses[r.Dish()]++
 		if r.Protein != "" {
 			protein[r.Protein]++
 		}

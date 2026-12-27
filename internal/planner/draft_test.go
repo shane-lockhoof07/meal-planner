@@ -24,21 +24,22 @@ import (
 // home is a Mealie with recipes and a plan, a Vikunja with requests, a
 // model-hub and a recipe site, all in memory.
 type home struct {
-	mu       sync.Mutex
-	url      string
-	recipes  map[string]mealie.Recipe
-	entries  map[int64]mealie.Entry
-	tasks    map[int64]map[string]any
-	next     int64
-	writes   int
-	failAt   int // the write that fails; 0 = none
-	loseAt   int // the write that is made, but whose reply is lost
-	imports  []string
-	model    func(prompt string) string                     // the model's answer; nil = model-hub is down
-	turns    func(msgs []modelhub.Message) modelhub.Message // a model that calls tools
-	prompt   string
-	onAnswer func() // runs before the model answers
-	feed     string
+	mu        sync.Mutex
+	url       string
+	recipes   map[string]mealie.Recipe
+	entries   map[int64]mealie.Entry
+	tasks     map[int64]map[string]any
+	next      int64
+	writes    int
+	failAt    int  // the write that fails; 0 = none
+	loseAt    int  // the write that is made, but whose reply is lost
+	failPatch bool // recipes can't be changed
+	imports   []string
+	model     func(prompt string) string                     // the model's answer; nil = model-hub is down
+	turns     func(msgs []modelhub.Message) modelhub.Message // a model that calls tools
+	prompt    string
+	onAnswer  func() // runs before the model answers
+	feed      string
 }
 
 func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +129,17 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.recipes[slug] = rec
 		w.WriteHeader(http.StatusCreated)
 		reply(slug)
+	case strings.HasSuffix(path, "/duplicate"):
+		slug := strings.TrimSuffix(strings.TrimPrefix(path, "/api/recipes/"), "/duplicate")
+		x := h.recipes[slug]
+		x.Name = body["name"].(string)
+		x.ID, x.Slug = x.Name, x.Name
+		h.recipes[x.ID] = x
+		reply(x)
+	case path == "/api/foods" && r.Method == http.MethodGet, path == "/api/units":
+		reply(map[string]any{"items": []any{map[string]any{"id": "u1", "name": "jar"}}})
+	case path == "/api/foods":
+		reply(map[string]any{"id": body["name"], "name": body["name"]})
 	case strings.HasPrefix(path, "/api/recipes/"):
 		x, ok := h.recipes[last]
 		if !ok {
@@ -138,7 +150,14 @@ func (h *home) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case http.MethodDelete:
 			delete(h.recipes, last)
 		case http.MethodPatch:
+			if h.failPatch {
+				http.Error(w, "no", http.StatusInternalServerError)
+				return
+			}
 			b, _ := json.Marshal(body)
+			if body["recipeIngredient"] != nil {
+				x.Ingredients = nil // or it writes into the original's
+			}
 			json.Unmarshal(b, &x)
 			h.recipes[last] = x
 		}

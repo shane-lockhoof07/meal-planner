@@ -72,6 +72,9 @@ func (p *Planner) draftNotice(ctx context.Context, now time.Time) error {
 	if d, err := p.Store.Draft(ctx, week); err == nil && !d.ByModel {
 		msg += " The model wasn't available, so it's a simpler plan."
 	}
+	if n, _, err := p.Store.Run(ctx, "versions", week); err == nil && n > 0 {
+		msg += fmt.Sprintf(" %d simpler or premade versions to look at.", n)
+	}
 	return p.notifyAll(ctx, "plan", week, "Next week's plan is ready", msg, p.WebLink)
 }
 
@@ -159,7 +162,8 @@ type week struct {
 	day      time.Time
 	token    string
 	settings plan.Settings
-	recipes  []plan.Recipe // every main course
+	recipes  []plan.Recipe     // every main course
+	copies   map[string]string // recipes made from a version: what they're of
 	byID     map[string]int
 	entries  map[int]mealie.Entry // by slot
 	lunches  map[int]bool         // days with something for lunch already
@@ -239,12 +243,16 @@ func (p *Planner) readWeek(ctx context.Context, start string) (*week, error) {
 	if err != nil {
 		return nil, err
 	}
-	ago := map[string]int{}
+	if w.copies, err = p.Store.RecipeCopies(ctx); err != nil {
+		return nil, err
+	}
+	ago := map[string]int{} // by dish: a version counts as its recipe
 	for _, e := range recent {
 		if d, err := time.Parse(dateOnly, e.Date); err == nil && e.RecipeID != "" {
 			n := int(day.Sub(d).Hours() / 24)
-			if old, ok := ago[e.RecipeID]; !ok || n < old {
-				ago[e.RecipeID] = n
+			dish := firstNonEmpty(w.copies[e.RecipeID], e.RecipeID)
+			if old, ok := ago[dish]; !ok || n < old {
+				ago[dish] = n
 			}
 		}
 	}
@@ -254,7 +262,8 @@ func (p *Planner) readWeek(ctx context.Context, start string) (*week, error) {
 	}
 	for _, r := range lib {
 		if r.IsMain() {
-			r.DaysAgo = ago[r.ID]
+			r.Of = w.copies[r.ID]
+			r.DaysAgo = ago[r.Dish()]
 			w.byID[r.ID] = len(w.recipes)
 			w.recipes = append(w.recipes, r)
 		}
@@ -278,6 +287,7 @@ func (p *Planner) planned(ctx context.Context, w *week) ([]*plan.Recipe, error) 
 			return nil, err
 		}
 		d := describe(full, w.settings)
+		d.Of = w.copies[d.ID]
 		out[i] = &d
 	}
 	return out, nil

@@ -51,6 +51,8 @@ import (
 
 	"meal-planner/internal/crypto"
 	"meal-planner/internal/demo"
+	"meal-planner/internal/grocery"
+	"meal-planner/internal/kroger"
 	"meal-planner/internal/mealie"
 	"meal-planner/internal/modelhub"
 	"meal-planner/internal/notify"
@@ -74,6 +76,10 @@ const usage = `meal-planner <command>
   vikunja-token          save the household's Vikunja API token (asked for, hidden)
   mealie-token           save the household's Mealie API token (asked for, hidden)
   model-hub-token        save the token for model-hub (asked for, hidden)
+  kroger-key             save the client ID and secret of a Kroger developer app (asked for,
+                         hidden), for aisles and prices at Smith's and Kroger's other stores
+  shop [zip or number]   the stores near a zip code; with a store's number, use that one;
+                         "off" stops looking things up
   requests               list the open requests
   plan [YYYY-MM-DD]      draft next week's plan now, or that of the week starting
                          on that Sunday; --no-model plans by the rules alone
@@ -117,6 +123,7 @@ func main() {
 func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error {
 	commands := map[string]func(context.Context, *planner.Planner, []string) error{
 		"serve": serve, "vikunja-token": vikunjaToken, "mealie-token": mealieToken, "model-hub-token": modelHubToken,
+		"kroger-key": krogerKey, "shop": shop,
 		"plan": makePlan, "password": password, "ha-token": readerToken,
 		"requests": requests, "groceries": groceries, "person-add": personAdd,
 		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status,
@@ -345,6 +352,72 @@ func modelHubToken(ctx context.Context, p *planner.Planner, _ []string) error {
 	return nil
 }
 
+func krogerKey(ctx context.Context, p *planner.Planner, _ []string) error {
+	key, err := readHidden("Kroger client ID, a space, then the client secret: ")
+	if err != nil {
+		return err
+	}
+	parts := strings.Fields(key)
+	if len(parts) != 2 {
+		return errors.New("enter both on one line, with a space between them")
+	}
+	if _, err := kroger.New(kroger.URL, parts[0], parts[1]).Stores(ctx, "45202"); err != nil {
+		return err
+	}
+	sealed, err := p.Keys.Seal(planner.ConnectionContext("kroger"), parts[0]+"\n"+parts[1])
+	if err != nil {
+		return err
+	}
+	if err := p.Store.SetConnection(ctx, "kroger", sealed); err != nil {
+		return err
+	}
+	fmt.Println("Saved. Next: meal-planner shop <your zip code>")
+	return nil
+}
+
+func shop(ctx context.Context, p *planner.Planner, args []string) error {
+	if len(args) == 0 {
+		x, err := p.Store.Shop(ctx)
+		if errors.Is(err, store.ErrNotFound) {
+			return errors.New("no shop yet: meal-planner shop <your zip code>")
+		}
+		if err == nil {
+			fmt.Printf("%s  %s\n", x.LocationID, x.Name)
+		}
+		return err
+	}
+	if args[0] == "off" {
+		return p.Store.ForgetShop(ctx)
+	}
+	api, err := p.Kroger(ctx)
+	if err != nil {
+		return err
+	}
+	if api == nil {
+		return errors.New("no key yet: run `meal-planner kroger-key`")
+	}
+	if len(args[0]) == 5 {
+		all, err := api.Stores(ctx, args[0])
+		if err != nil {
+			return err
+		}
+		for _, s := range all {
+			fmt.Printf("%s  %-12s %s, %s\n", s.ID, s.Chain, s.Name, s.Address)
+		}
+		fmt.Println("\nPick one: meal-planner shop <its number>")
+		return nil
+	}
+	s, err := api.Store(ctx, args[0])
+	if err != nil {
+		return err
+	}
+	if err := p.Store.SetShop(ctx, store.Shop{LocationID: s.ID, Name: s.Name}); err != nil {
+		return err
+	}
+	fmt.Printf("Saved: %s, %s. See what it finds: meal-planner groceries --dry-run\n", s.Name, s.Address)
+	return nil
+}
+
 func makePlan(ctx context.Context, p *planner.Planner, args []string) error {
 	week := schedule.Week(time.Now())
 	for _, a := range args {
@@ -449,13 +522,16 @@ func groceries(ctx context.Context, p *planner.Planner, args []string) error {
 		week = a
 	}
 	if dry {
-		items, err := p.GroceryList(ctx, week)
+		items, cents, priced, err := p.GroceryList(ctx, week)
 		if err != nil {
 			return err
 		}
 		fmt.Printf("Week of %s: %d item(s). Nothing was written.\n", week, len(items))
 		for _, it := range items {
 			fmt.Println("  " + it.Title)
+		}
+		if priced > 0 {
+			fmt.Printf("About %s for %d of them.\n", grocery.Dollars(cents), priced)
 		}
 		return nil
 	}
@@ -583,6 +659,11 @@ func status(ctx context.Context, p *planner.Planner, _ []string) error {
 		fmt.Println("model           off: run `meal-planner model-hub-token`")
 	} else {
 		fmt.Printf("model           %s\n", p.Model)
+	}
+	if x, err := p.Store.Shop(ctx); err == nil {
+		fmt.Printf("aisles, prices  %s\n", x.Name)
+	} else {
+		fmt.Println("aisles, prices  off: run `meal-planner kroger-key`, then `meal-planner shop <zip code>`")
 	}
 	fmt.Println()
 	return people(ctx, p, nil)

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -340,5 +341,39 @@ func TestSummary(t *testing.T) {
 	// It reads, nothing more.
 	if code, _, _ := b.do("POST", "/requests", url.Values{"text": {"x"}}, "Authorization", "Bearer "+token); code != http.StatusUnauthorized {
 		t.Error("the token can write:", code)
+	}
+}
+
+func TestVersionPage(t *testing.T) {
+	s := setup(t)
+	b := s.signIn()
+	if code, _, _ := b.do("GET", "/version/1", nil); code != http.StatusNotFound {
+		t.Error(code)
+	}
+	if code, _, _ := b.do("POST", "/version/1", url.Values{"answer": {"yes"}}); code != http.StatusNotFound {
+		t.Error(code)
+	}
+	if code, _, _ := b.do("POST", "/week/2026-12-20/versions", url.Values{"slot": {"nope"}, "kind": {"simpler"}}); code != http.StatusBadRequest {
+		t.Error(code)
+	}
+	s.plan[50] = mealie.Entry{ID: 50, Date: "2026-12-21", Type: "dinner", RecipeID: "a"}
+	id, err := s.h.Store.SaveVersion(context.Background(), store.Version{RecipeID: "a", Kind: "premade", Week: "2026-12-20", MadeFrom: "1", State: "offered",
+		Body: []byte(`{"minutes": 10, "lines": [{"from": -1, "quantity": 1, "unit": "jar", "food": "<b>sauce</b> with egg", "premade": true}], "steps": ["Heat it."]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := fmt.Sprintf("/version/%d", id)
+	if _, body, _ := b.do("GET", "/week/2026-12-20", nil); !strings.Contains(body, `href="`+at+`"`) {
+		t.Error("the week doesn't link to it")
+	}
+	code, body, _ := b.do("GET", at, nil)
+	if code != http.StatusOK || strings.Contains(body, "<b>sauce") || !strings.Contains(body, "Use this version") || !strings.Contains(body, "going by the names: egg") {
+		t.Error(code, body)
+	}
+	if code, _, h := b.do("POST", at, url.Values{"answer": {"no"}}); code != http.StatusSeeOther || !strings.HasSuffix(h.Get("Location"), "?m=declined") {
+		t.Error(code, h)
+	}
+	if _, body, _ := b.do("GET", at, nil); strings.Contains(body, "Use this version") {
+		t.Error("it can still be used")
 	}
 }

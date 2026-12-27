@@ -55,7 +55,24 @@ must be able to call tools. Update the groceries afterwards if they are listed a
 **New recipes.** Give it recipe sites' RSS feeds and a number a week, and it has Mealie
 import the best-fitting new posts, tagged `suggested` and marked "New". Leave one in the
 plan and it's kept; swap it out and it isn't planned again (unless you take the tag off in
-Mealie). Nothing is made up by a model.
+Mealie).
+
+**Other versions of a recipe.** With a model, two kinds are offered after the draft, on the
+week's page and when you open a meal:
+
+- *Simpler*: shares more ingredients with the rest of the week, and replaces or leaves out
+  what is dear or used only once. The model first names what makes the dish taste like
+  itself, and those ingredients have to stay.
+- *Ready-made*, for dinners from Monday to Friday: starts from something bought ready, such
+  as a jar of curry sauce or a kit, with a few fresh things to lift it.
+
+This is the only thing a model writes that you cook from, so read it before you use it. It's
+checked by rules (nothing you avoid or keep out, the same main protein, steps and
+ingredients that agree, not more to buy), but whether it tastes good is for you to say. The
+page shows it next to the recipe. Only when you accept is it saved in Mealie, as a recipe of
+its own, and put in the plan; your recipe is never changed. The two count as the same dish, so
+they don't follow each other. Update the groceries afterwards if they are listed already. The
+settings turn the weekly offers off, and name foods to keep out of versions.
 
 ## The page
 
@@ -89,6 +106,13 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 - Ingredient lines Mealie only has as text are split into amount and food first, with
   Mealie's own parser; this changes the recipe in Mealie. It can misread some, so look
   them over there. A line it can't split is copied as it is, at the end.
+
+**Aisles and prices** (optional, for Smith's and Kroger's other stores). With a key for
+[Kroger's API](https://developer.kroger.com), each item starts with its aisle at your store, the
+list is in the order of a walk through it, and the description says what it costs there, about.
+The product is a guess by name, so check that it's what you want; the total counts whole
+packs. Prices are looked up again after six days. When Kroger can't be asked, the list is
+made without. Only the names of foods are sent.
 
 The page's button or `meal-planner groceries` does it now, for instance after changing the plan;
 `--dry-run` only shows the list. It follows the plan, but leaves alone anything you
@@ -131,12 +155,17 @@ meal-planner ntfy-topic alex    # subscribe to it in the ntfy app; shown once
 meal-planner ntfy-test alex
 meal-planner password alex      # for the page
 meal-planner model-hub-token    # only with model-hub
+meal-planner kroger-key         # only for aisles and prices, see below
+meal-planner shop 45202         # the stores near a zip code; then: shop <its number>
 meal-planner plan               # optional: draft next week now
 meal-planner status
 ```
 
 The Vikunja token (Settings → API Tokens) needs, for projects: read all; for tasks: read
 all, read one, create, update and delete. The Mealie token is made in your profile there.
+
+For the Kroger key, make an account on <https://developer.kroger.com>, register an app with the
+Products and Locations APIs (production), and enter its client ID and secret when asked.
 
 All settings are listed at the top of [main.go](main.go).
 

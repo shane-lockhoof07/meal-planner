@@ -5,12 +5,14 @@ package demo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"meal-planner/internal/plan"
 	"meal-planner/internal/planner"
 	"meal-planner/internal/schedule"
+	"meal-planner/internal/store"
 	"meal-planner/internal/web"
 )
 
@@ -76,6 +78,14 @@ func Seed(ctx context.Context, p *planner.Planner, now time.Time) error {
 		if _, err := p.MakePlan(ctx, w.start, 0, true); err != nil {
 			return err
 		}
+	}
+	body, err := json.Marshal(curry)
+	if err != nil {
+		return err
+	}
+	if _, err := p.Store.SaveVersion(ctx, store.Version{RecipeID: "chickpea-curry", Kind: planner.Premade, Week: schedule.Week(now),
+		MadeFrom: "1", State: "offered", Body: body}); err != nil {
+		return err
 	}
 	_, err = p.UpdateGroceries(ctx, schedule.ThisWeek(now))
 	return err
