@@ -128,7 +128,8 @@ price, and isn't in the total, which counts whole packs. Prices are looked up ag
 made without. Only the names of foods are sent.
 
 The page's button or `meal-planner groceries` does it now, for instance after changing the plan;
-`--dry-run` only shows the list. It follows the plan, but leaves alone anything you
+`--dry-run` only shows the list, and `--copy-to "Project"` writes it to an empty Vikunja project to
+look at. It follows the plan, but leaves alone anything you
 added, edited, ticked or deleted.
 
 ## Privacy

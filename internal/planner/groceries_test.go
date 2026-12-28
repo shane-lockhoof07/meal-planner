@@ -53,13 +53,14 @@ func (l *list) vikunja(w http.ResponseWriter, r *http.Request) {
 	var id int64
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/projects"):
-		json.NewEncoder(w).Encode([]vikunja.Project{{ID: 8, Title: "Groceries"}})
+		json.NewEncoder(w).Encode([]vikunja.Project{{ID: 8, Title: "Groceries"}, {ID: 9, Title: "Preview"}})
 	case r.Method == http.MethodPut:
 		l.writes++
 		l.next++
 		t := map[string]any{}
 		json.NewDecoder(r.Body).Decode(&t)
-		t["id"], t["project_id"], t["done"] = l.next, 8, false
+		fmt.Sscanf(r.URL.Path, "/api/v1/projects/%d", &id)
+		t["id"], t["project_id"], t["done"] = l.next, id, false
 		l.tasks[l.next] = t
 		json.NewEncoder(w).Encode(t)
 	case r.URL.Path == "/api/v1/tasks":
@@ -206,6 +207,41 @@ func TestTicksAtHomeStay(t *testing.T) {
 	ticked := html[strings.Index(html, `data-checked="true"`):]
 	if strings.Count(html, `data-checked="true"`) != 1 || strings.Index(ticked, "Olive oil") > strings.Index(ticked, "</li>") {
 		t.Error(html)
+	}
+}
+
+func TestCopyToLookAt(t *testing.T) {
+	f, l := withList(t)
+	ctx := context.Background()
+	run(t, f)
+	for _, x := range l.tasks { // all bought
+		x["done"] = true
+	}
+	n, err := f.p.CopyGroceries(ctx, testWeek, "preview")
+	if err != nil || n != 2 || len(l.tasks) != 4 {
+		t.Fatal(n, err, l.tasks)
+	}
+	copied := 0
+	for _, x := range l.tasks {
+		if fmt.Sprint(x["project_id"]) == "9" && x["done"] == false && x["position"] != nil {
+			copied++
+		}
+	}
+	if copied != 2 {
+		t.Error(l.tasks)
+	}
+	// Nothing about it is remembered.
+	if r := run(t, f); r.LeftAlone != 2 || r.Created+r.Updated+r.Removed != 0 {
+		t.Errorf("%+v", r)
+	}
+	writes := l.writes
+	for _, to := range []string{"Preview", "Groceries", "Nowhere"} { // in use, their own, not there
+		if _, err := f.p.CopyGroceries(ctx, testWeek, to); err == nil {
+			t.Errorf("copied to %s", to)
+		}
+	}
+	if l.writes != writes {
+		t.Error("it wrote something")
 	}
 }
 
