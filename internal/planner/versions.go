@@ -388,7 +388,12 @@ func (j versionJob) read(r rewriteReply) Rewrite {
 	return v
 }
 
-var measures = map[string]bool{"cup": true, "tablespoon": true, "teaspoon": true, "pound": true, "ounce": true, "gram": true, "milliliter": true}
+// measures are units as Mealie defines them.
+var measures = map[string]struct {
+	n    float64
+	unit string
+}{"cup": {1, "cup"}, "tablespoon": {0.5, "fluid_ounce"}, "teaspoon": {1. / 6, "fluid_ounce"}, "pound": {1, "pound"}, "ounce": {1, "ounce"},
+	"gram": {1, "gram"}, "milliliter": {1, "milliliter"}}
 
 // The page and Mealie number the steps themselves.
 var stepNumber = regexp.MustCompile(`^(?i:step )?\d+[.):] +`)
@@ -427,8 +432,8 @@ func (v Rewrite) asRecipe(r mealie.Recipe) mealie.Recipe {
 		if l.Unit != "" {
 			in.Unit = &mealie.Unit{Name: l.Unit}
 			// So that cups are added up and priced as cups, not as pieces.
-			if name := firstNonEmpty(unitNames[l.Unit], strings.TrimSuffix(l.Unit, "s")); measures[name] {
-				in.Unit.StandardQuantity, in.Unit.StandardUnit = 1, name
+			if name := firstNonEmpty(unitNames[l.Unit], strings.TrimSuffix(l.Unit, "s")); measures[name].unit != "" {
+				in.Unit.StandardQuantity, in.Unit.StandardUnit = measures[name].n, measures[name].unit
 			}
 		}
 		out.Ingredients = append(out.Ingredients, in)
