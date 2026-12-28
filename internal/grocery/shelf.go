@@ -17,11 +17,32 @@ import (
 // Need is how much of a food the week takes, in g, ml or pieces.
 type Need struct {
 	Grams, Ml, Pieces float64
-	Unit              string // what the pieces are: "can"; "" = the thing itself
+	Unit              string  // what the pieces are: "can"; "" = the thing itself
+	PerMl             float64 // about what a ml weighs, in g; 0 = as most foods
+}
+
+// perMl is what a ml of a food weighs, roughly: a cup of dill is next to
+// nothing, and a cup of broth is a cup of water.
+func perMl(food string) float64 {
+	words := strings.Fields(food)
+	if len(words) == 0 {
+		return 0
+	}
+	switch last := words[len(words)-1]; {
+	case driedToo[strings.TrimPrefix(food, "fresh ")] || last == "cilantro" || last == "parsley" || last == "mint" || last == "basil":
+		return 0.1
+	case last == "broth" || last == "milk" || last == "cream" || last == "sauce" || last == "juice" || last == "paste" || last == "yogurt":
+		return 1
+	case last == "rice" || last == "lentil" || last == "bean" || last == "chickpea" || last == "dal":
+		return 0.8
+	case last == "cheese" || cheeses[last]:
+		return 0.45
+	}
+	return 0
 }
 
 func (l *line) need() Need {
-	var n Need
+	n := Need{PerMl: perMl(Plain(l.name))}
 	for _, a := range l.amounts {
 		switch a.kind {
 		case mass:
@@ -31,6 +52,9 @@ func (l *line) need() Need {
 		case count:
 			n.Pieces, n.Unit = n.Pieces+up(a.n, 1), a.unit
 		}
+	}
+	if n.Unit == "" && Plain(l.name) == "green onion" {
+		n.Unit = "stalk" // sold by the bunch
 	}
 	return n
 }
@@ -57,7 +81,8 @@ var (
 	// Before the food these make it another one: almond milk, garlic bread.
 	flavours = set("almond", "coconut", "oat", "soy", "cashew", "peanut", "chocolate", "vanilla", "buttermilk", "apple", "honey", "cinnamon",
 		"pumpkin", "strawberry", "banana", "chipotle", "ranch", "bbq", "barbecue", "imitation", "flavor", "flavored", "vegan", "plant",
-		"cooked", "breaded", "stuffed", "marinated", "seasoned", "pickled", "candied")
+		"cooked", "breaded", "stuffed", "marinated", "seasoned", "pickled", "candied",
+		"smoked", "nova", "lox", "instant", "ready", "microwave", "microwavable", "pasta", "shell", "macaroni", "mac", "meatless", "bean", "burger")
 	otherKinds = map[string]map[string]bool{"onion": set("green", "spring", "red", "pearl", "crispy", "fried"), "potato": set("sweet"),
 		"rice": set("cauliflower", "fried", "spanish", "yellow"), "pepper": set("banana"), "cream": set("ice", "sour")}
 	// What else shops say of a food, before or after it.
@@ -105,7 +130,8 @@ func Lookups(food string) []lookup {
 	}
 	// Dried chickpeas aren't canned ones: that word has to be in the name, or
 	// nothing else is.
-	if len(words) > 1 && kindOf[words[0]] && (words[0] != "dried" || len(words) > 2) {
+	// And "chili" by itself is the stew.
+	if len(words) > 1 && kindOf[words[0]] && words[1] != "chili" && (words[0] != "dried" || len(words) > 2) {
 		out = append(out, name(words[1:]))
 	}
 	return out
@@ -137,7 +163,7 @@ func (l lookup) fits(product string) bool {
 		}
 		for _, w := range words[:start] {
 			// "Lemon Basil": by its name another food, or with another in it.
-			if !saysMore[last][w] && (flavours[w] || otherKinds[last][w] || produce[w] || driedToo[w] || meats[w]) {
+			if !saysMore[last][w] && !slices.Contains(l.food, w) && (flavours[w] || otherKinds[last][w] || produce[w] || driedToo[w] || meats[w]) {
 				ok = false
 			}
 		}
@@ -160,6 +186,9 @@ func Fitting(l lookup, aisle string, found []kroger.Product) []kroger.Product {
 	var right, other []kroger.Product
 	for _, p := range found {
 		cats := strings.ToLower(strings.Join(p.Categories, " "))
+		if strings.HasSuffix(l.Term, "coconut milk") && strings.Contains(cats, "dairy") {
+			continue // the one to drink; recipes mean the can
+		}
 		if !p.InStore || p.Cents == 0 || notFood.MatchString(cats) || !l.fits(p.Name) {
 			continue
 		}
@@ -249,7 +278,11 @@ func Cost(n Need, p kroger.Product) (cents, packs int) {
 	take := 1.0
 	switch {
 	case s.Grams > 0 && n.Grams+n.Ml > 0:
-		take = (n.Grams + n.Ml*gramsPerMl) / s.Grams
+		per := n.PerMl
+		if per == 0 {
+			per = gramsPerMl
+		}
+		take = (n.Grams + n.Ml*per) / s.Grams
 	case s.Ml > 0 && n.Grams+n.Ml > 0:
 		take = (n.Ml + n.Grams) / s.Ml
 	case n.Unit == "clove" && s.Pieces > 0:

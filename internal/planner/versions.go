@@ -388,6 +388,8 @@ func (j versionJob) read(r rewriteReply) Rewrite {
 	return v
 }
 
+var measures = map[string]bool{"cup": true, "tablespoon": true, "teaspoon": true, "pound": true, "ounce": true, "gram": true, "milliliter": true}
+
 // The page and Mealie number the steps themselves.
 var stepNumber = regexp.MustCompile(`^(?i:step )?\d+[.):] +`)
 
@@ -424,6 +426,10 @@ func (v Rewrite) asRecipe(r mealie.Recipe) mealie.Recipe {
 		in := mealie.Ingredient{Quantity: &l.Quantity, Food: &mealie.Food{Name: l.Food}, Note: l.Note}
 		if l.Unit != "" {
 			in.Unit = &mealie.Unit{Name: l.Unit}
+			// So that cups are added up and priced as cups, not as pieces.
+			if name := firstNonEmpty(unitNames[l.Unit], strings.TrimSuffix(l.Unit, "s")); measures[name] {
+				in.Unit.StandardQuantity, in.Unit.StandardUnit = 1, name
+			}
 		}
 		out.Ingredients = append(out.Ingredients, in)
 	}
