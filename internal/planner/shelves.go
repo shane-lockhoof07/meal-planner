@@ -139,7 +139,7 @@ func (p *Planner) shelve(ctx context.Context, items []grocery.Item) ([]grocery.I
 		}
 		if x, ok := s.find(ctx, it.Food, it.Aisle, it.Need); ok {
 			var c int
-			items[i], c = it.OnShelf(x, s.shop.Name)
+			items[i], c = it.OnShelf(x)
 			cents, priced = cents+c, priced+1
 		}
 	}

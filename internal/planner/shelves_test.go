@@ -49,8 +49,8 @@ func TestAislesAndPrices(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := run(t, f)
-	onion := l.task("Aisle 9 · Onions, 2")
-	if onion == nil || r.Updated != 2 || r.LeftAlone != 0 || r.Cents != 300 || r.Priced != 2 || !strings.Contains(onion["description"].(string), "About $1.50 at Smith&#39;s: Kroger onion, 1 each (2 of them)") {
+	onion := l.task("Aisle 9 · Onions, 2 · Kroger onion")
+	if onion == nil || r.Updated != 2 || r.LeftAlone != 0 || r.Cents != 300 || r.Priced != 2 || strings.Contains(onion["description"].(string), "$") {
 		t.Fatalf("%+v %v", r, l.tasks)
 	}
 	if asked != 3 { // what is only checked at home isn't looked up
@@ -63,7 +63,7 @@ func TestAislesAndPrices(t *testing.T) {
 	// The shop is down: what is known stays, and the new item comes without.
 	down = true
 	l.foods["potato"] = 1
-	if r := run(t, f); r.Created != 1 || r.Updated != 0 || l.task("Potatoes, 2") == nil || l.task("Aisle 9 · Onions, 2") == nil {
+	if r := run(t, f); r.Created != 1 || r.Updated != 0 || l.task("Potatoes, 2") == nil || l.task("Aisle 9 · Onions, 2 · Kroger onion") == nil {
 		t.Errorf("%+v %v", r, l.tasks)
 	}
 }
