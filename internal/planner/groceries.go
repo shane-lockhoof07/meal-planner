@@ -30,6 +30,7 @@ const (
 type Result struct {
 	Items                                int // what the week needs
 	Created, Updated, Removed, LeftAlone int
+	Cents, Priced                        int // about what it costs, for so many of the items
 }
 
 // groceries makes the list when it's due, once a week.
@@ -92,8 +93,11 @@ func (p *Planner) groceriesNotice(ctx context.Context, now time.Time) error {
 }
 
 // GroceryList works out the week's list without writing it anywhere.
-func (p *Planner) GroceryList(ctx context.Context, week string) ([]grocery.Item, error) {
-	return p.groceryList(ctx, week, p.Mealie.Recipe)
+func (p *Planner) GroceryList(ctx context.Context, week string) (items []grocery.Item, cents, priced int, err error) {
+	if items, err = p.groceryList(ctx, week, p.Mealie.Recipe); err != nil {
+		return nil, 0, 0, err
+	}
+	return p.shelve(ctx, items)
 }
 
 // splitRecipe reads a recipe, after having Mealie split any ingredient lines
@@ -157,7 +161,11 @@ func (p *Planner) groceryList(ctx context.Context, week string, read readRecipe)
 			return nil, err
 		}
 	}
-	return grocery.Build(start, meals), nil
+	st, err := p.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return grocery.Build(start, meals, st.Never()...), nil
 }
 
 // expand adds a recipe, and any recipes it uses as ingredients.
@@ -203,6 +211,9 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 	if err != nil {
 		return res, err
 	}
+	if want, res.Cents, res.Priced, err = p.shelve(ctx, want); err != nil {
+		return res, err
+	}
 	token, proj, err := p.project(ctx, p.GroceriesProject)
 	if err != nil {
 		return res, err
@@ -224,7 +235,7 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 	wanted := map[string]bool{}
 	keep := map[int64]bool{} // tasks that are still an item
 	var orphans map[string]int64
-	for _, it := range want {
+	for n, it := range want {
 		mark := fingerprint(it.Title, it.HTML)
 		g, exists := made[it.Key]
 		// A list made when each of Mealie's foods was its own item: one of
@@ -260,7 +271,7 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 			}
 			id, found := orphans[mark]
 			if !found {
-				t, err := p.Vikunja.CreateTaskFields(ctx, token, proj.ID, map[string]any{"title": it.Title, "description": it.HTML})
+				t, err := p.Vikunja.CreateTaskFields(ctx, token, proj.ID, map[string]any{"title": it.Title, "description": it.HTML, "position": place(n)})
 				if err != nil {
 					return res, err
 				}
@@ -287,7 +298,8 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 			res.LeftAlone++
 			continue
 		}
-		raw["title"], raw["description"] = it.Title, it.HTML
+		had, _ := raw["description"].(string)
+		raw["title"], raw["description"] = it.Title, grocery.KeepTicks(had, it.HTML)
 		if _, err := p.Vikunja.UpdateTask(ctx, token, g.TaskID, raw); err != nil {
 			return res, err
 		}
@@ -328,6 +340,10 @@ func (p *Planner) MakeGroceries(ctx context.Context, week string) (Result, error
 	}
 	return res, nil
 }
+
+// place is where an item goes in the project's list. Without it, Vikunja puts
+// each new task above the last, and the aisles come out backwards.
+func place(n int) float64 { return float64(n+1) * 1000 }
 
 // orphans finds open tasks that aren't on record, by fingerprint. A task whose
 // creation was never recorded (a crash, a lost reply) is picked up again

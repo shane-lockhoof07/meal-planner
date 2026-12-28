@@ -162,6 +162,7 @@ Choose one recipe from the numbered list for every open meal. Rules:
 - Meet the weekly targets. Meals already planned count towards them.
 - Keep to the time limit of a meal where you can.
 - Avoid what was eaten lately. Give recipes marked NEW a chance.
+- Keep the shopping short: prefer recipes that buy the same things, above all fresh food, over ones that each need their own.
 - "why" is one short, plain sentence about why it fits that day.
 
 Then answer every request:
@@ -214,6 +215,9 @@ func chatBody(prob plan.Problem, short []int, reqs []vikunja.Task) map[string]an
 		if r.Suggested {
 			b.WriteString("; NEW")
 		}
+		if x := buys(r); x != "" && prob.Settings.FewerItems > 0 {
+			b.WriteString("; buy: " + x)
+		}
 		b.WriteString("\n")
 	}
 	b.WriteString("\nRequests:\n")
@@ -248,6 +252,17 @@ func chatBody(prob plan.Problem, short []int, reqs []vikunja.Task) map[string]an
 		}, "requests", "meals"),
 		"options": map[string]any{"temperature": 0.4, "num_ctx": 16384, "num_predict": 3000},
 	}
+}
+
+// buys names what a recipe puts on the grocery list, for the model.
+func buys(r plan.Recipe) string {
+	var out []string
+	for _, x := range r.Buys {
+		if f, ok := strings.CutPrefix(x.Food, "food:"); ok {
+			out = append(out, f)
+		}
+	}
+	return oneLine(strings.Join(out, ", "), 160)
 }
 
 func traits(r plan.Recipe) string {

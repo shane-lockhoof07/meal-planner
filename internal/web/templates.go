@@ -27,6 +27,10 @@ type page struct {
 	CanChange, Changing bool
 	ChangeError         string
 	Offer               *offer
+
+	Writing      bool
+	WritingEnded string
+	Rewrite      *planner.VersionView
 }
 
 func (h *Handler) page(s *session, title string) page {
@@ -43,6 +47,7 @@ var funcs = template.FuncMap{
 	},
 	"recipe":   func(base, slug string) string { return base + "/g/home/r/" + url.PathEscape(slug) },
 	"features": func() string { return strings.Join(plan.Features, ", ") },
+	"levels":   func() []string { return []string{"Not at all", "A little", "Quite", "A lot"} },
 	"listOf":   func(p page, l []planner.Choice) listView { return listView{p, l} },
 	"slots": func(d planner.Day) []slotView {
 		return []slotView{{"Lunch", d.Lunch}, {"Dinner", d.Dinner}}
@@ -56,7 +61,7 @@ type slotView struct {
 
 var pages = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML} {
+	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML} {
 		out[name] = template.Must(template.Must(template.New(name).Funcs(funcs).Parse(layoutHTML)).Parse(body))
 	}
 	return out
@@ -160,6 +165,7 @@ const weekHTML = `{{define "body"}}
       {{if .New}}<span class="tag">New</span>{{end}}
       {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
     </div>
+    {{if .Versions}}<div class="about">{{range .Versions}}<a href="/version/{{.ID}}">Look at the {{.Kind}} version</a>{{end}}</div>{{end}}
     {{if or .Minutes .Servings .Why}}<div class="about">
       {{if .Minutes}}<span{{if .OverLimit}} class="over" title="Longer than your limit for this day"{{end}}>{{.Minutes}} min{{if .OverLimit}}, longer than usual{{end}}</span>{{end}}
       {{if .Servings}}<span>{{.Servings}}</span>{{end}}
@@ -194,10 +200,21 @@ const weekHTML = `{{define "body"}}
   <form method="post" action="/week/{{$p.Week}}/groceries"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button class="second">Update the grocery list</button></form>
 </div>
 <p class="hint">{{if $p.Future}}A new draft keeps the meals you chose and what was asked for. {{end}}Updating the list leaves alone what you changed, ticked or deleted.</p>
+{{if .ToBuy}}<p class="hint">These meals take about {{.ToBuy}} different things to buy, besides what to check at home.</p>{{end}}
 </section>
 {{end}}
 
 {{if .CanChange}}
+<section id="versions">
+<h2>Simpler and premade versions</h2>
+{{if .Writing}}<p class="notice" role="status">The model is writing them. It takes a minute or two for each recipe; this page reloads by itself.</p>
+{{else}}
+{{if .WritingEnded}}<p role="status">{{.WritingEnded}}</p>{{end}}
+{{if .View}}{{if .View.Offered}}<p>{{.View.Offered}} to look at: follow the links beside the meals.</p>{{end}}{{end}}
+<form method="post" action="/week/{{.Week}}/versions"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="second"{{if .Drafting}} disabled{{end}}>Look for versions</button></form>
+{{end}}
+<p class="hint">Simpler: fewer and cheaper things to buy, the same flavours. Premade: starts from a ready-made product, for weeknights. You compare each with the recipe first, and the recipe itself never changes.</p>
+</section>
 <section id="change">
 <h2>Change this week</h2>
 {{if .ChangeError}}<p class="error" role="alert">{{.ChangeError}}</p>{{end}}
@@ -246,6 +263,14 @@ const choicesHTML = `{{define "body"}}
 {{template "list" listOf $p .Best}}
 </section>
 {{if .Rest}}<section><details><summary>All other recipes ({{len .Rest}})</summary>{{template "list" listOf $p .Rest}}</details></section>{{end}}
+{{if .CanChange}}<section>
+<h2>The same dish, made easier</h2>
+<div class="row">
+<form method="post" action="/week/{{.Week}}/versions"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="slot" value="{{.Slot}}"><button class="second" name="kind" value="simpler">Write a simpler version</button></form>
+<form method="post" action="/week/{{.Week}}/versions"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="slot" value="{{.Slot}}"><button class="second" name="kind" value="premade">Write a premade version</button></form>
+</div>
+<p class="hint">The model writes it in a few minutes, for you to look over first.</p>
+</section>{{end}}
 <section>
 <h2>No cooking</h2>
 <form method="post" action="/week/{{.Week}}/{{.Slot}}" class="ask">
@@ -269,6 +294,46 @@ const choicesHTML = `{{define "body"}}
 </ul>
 {{end}}`
 
+const versionHTML = `{{define "body"}}
+{{$p := .}}
+<p><a href="/week/{{.Week}}">← Back to the week</a></p>
+{{with .Rewrite}}
+<h1>{{.Name}}: {{.Kind}} version</h1>
+<section>
+<p>{{if .Meal}}For {{.Meal}}. {{end}}{{.Minutes}} min{{if .WasMin}} instead of {{.WasMin}}{{end}}{{if gt .Fewer 0}}, and {{.Fewer}} fewer thing{{if gt .Fewer 1}}s{{end}} to buy that week{{end}}.{{if .Cost}} About {{.Cost}} at your shop, instead of {{.CostWas}}.{{end}}</p>
+{{if .Brings}}<p class="over"><b>Not in the recipe, but in this version, going by the names: {{range $i, $b := .Brings}}{{if $i}}, {{end}}{{$b}}{{end}}.</b></p>{{end}}
+{{if eq .Kind "premade"}}<p class="hint">What is in a ready-made product differs by brand: read its label, for the ingredients and for the salt.</p>{{end}}
+<h2>What keeps the flavour</h2>
+<ul>{{range .Flavours}}<li>{{.What}}: {{.From}}</li>{{end}}</ul>
+{{if .Swaps}}<h2>What the model changed</h2>
+<ul class="swaps">{{range .Swaps}}<li><b>{{.From}} → {{.To}}</b><div class="about">{{.Why}}</div></li>{{end}}</ul>{{end}}
+</section>
+<div class="sides">
+<section><h2>The recipe</h2>
+<ul>{{range .Before}}<li{{if .Changed}} class="gone"{{end}}>{{.Text}}{{if .Changed}} <span class="hint">(left out)</span>{{end}}</li>{{end}}</ul>
+<ol>{{range .StepsBefore}}<li>{{.}}</li>{{end}}</ol>
+</section>
+<section><h2>This version</h2>
+<ul>{{range .After}}<li{{if .Changed}} class="fresh"{{end}}>{{.Text}}{{if .Premade}} <span class="tag">Premade</span>{{else if .Changed}} <span class="hint">(changed)</span>{{end}}</li>{{end}}</ul>
+<ol>{{range .Steps}}<li>{{.}}</li>{{end}}</ol>
+</section>
+</div>
+<section>
+{{if ne .State "offered"}}<p>You {{.State}} this one.</p>
+{{else if .Stale}}<p>The recipe or the plan has changed since this was written, so it can't be used. Ask for a new one from the meal's page.</p>
+{{else}}
+<p>A model wrote this version and nobody has cooked it yet: read it through, above all the amounts and the cooking times.</p>
+<form method="post" action="/version/{{.ID}}" class="row">
+  <input type="hidden" name="csrf" value="{{$p.CSRF}}">
+  <button name="answer" value="yes">Use this version</button>
+  <button name="answer" value="no" class="second">No, keep the recipe</button>
+</form>
+<p class="hint">Using it saves it in Mealie as a recipe of its own, beside the original, and plans it for this meal.</p>
+{{end}}
+</section>
+{{end}}
+{{end}}`
+
 const settingsHTML = `{{define "body"}}
 {{with .Settings}}
 <h1>Settings</h1>
@@ -287,6 +352,16 @@ const settingsHTML = `{{define "body"}}
 <label>Avoid <input name="avoid" value="{{.Avoid}}" placeholder="processed_meat"></label>
 <p class="hint">Words to use: {{features}}.</p>
 <label>Anything else the model should know <textarea name="note" rows="3" maxlength="600">{{.Note}}</textarea></label>
+</section>
+<section>
+<h2>Groceries</h2>
+<label>A short grocery list matters
+  <select name="fewer_items">{{range $n, $l := levels}}<option value="{{$n}}"{{if eq $n $.Settings.FewerItems}} selected{{end}}>{{$l}}</option>{{end}}</select></label>
+<p class="hint">The more it matters, the more the plan favours meals that share ingredients over a wider choice.</p>
+<label>Never on the list <input name="never_buy" value="{{.NeverBuy}}" placeholder="salt, black pepper"></label>
+<label class="check"><input type="checkbox" name="versions" value="yes"{{if .Versions}} checked{{end}}> After a draft, have the model write simpler and premade versions to look at</label>
+<label>Foods to keep out of those versions <input name="keep_out" value="{{.KeepOut}}" placeholder="peanut, mushroom"></label>
+<p class="hint">This goes by the names of the ingredients, so it can miss something: a help in choosing, not allergy advice.</p>
 </section>
 <section>
 <h2>New recipes</h2>
@@ -325,7 +400,7 @@ nav { display: flex; gap: 1rem; align-items: center; }
 nav a { color: var(--fg); text-decoration: none; }
 main { max-width: 64rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
 main a { color: var(--accent); }
-a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1.1rem; margin: 1rem 0; }
 h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0 .6rem; }
 .weeknav { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
@@ -350,7 +425,7 @@ h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0
 .choices form { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 details > summary { cursor: pointer; }
 label { display: block; margin: .6rem 0; color: var(--dim); font-size: .9rem; }
-input, textarea { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; margin-top: .25rem; }
+input, textarea, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem .6rem; width: 100%; margin-top: .25rem; }
 button { font: inherit; border: 1px solid var(--accent); border-radius: 8px; padding: .5rem .9rem; background: var(--accent); color: var(--on); cursor: pointer; }
 button.second { background: transparent; color: var(--accent); } button.small { padding: .4rem .9rem; font-size: .9rem; }
 button.link { background: none; border: 0; color: var(--dim); padding: 0; } button[disabled] { opacity: .5; cursor: default; }
@@ -358,6 +433,9 @@ form.inline { display: inline; }
 .row { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; } .row label { flex: 1 1 10rem; margin: .3rem 0; }
 .ask { display: flex; gap: .75rem; align-items: end; flex-wrap: wrap; } .ask label { flex: 1 1 16rem; margin: 0; }
 .offer { border-left: 3px solid var(--accent); padding-left: .8rem; margin-bottom: .8rem; } .offer ul { list-style: none; padding: 0; margin: .4rem 0; } .offer li { padding: .25rem 0; }
+.sides { display: grid; gap: 0 .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.sides ul, .sides ol, .swaps { padding-left: 1.2rem; } .sides li { padding: .15rem 0; } .gone { color: var(--dim); } .fresh { font-weight: 600; }
+label.check { display: flex; gap: .5rem; align-items: baseline; } label.check input { width: auto; margin: 0; }
 .narrow { max-width: 26rem; }
 .notice, .error { border-radius: 10px; padding: .6rem .9rem; border: 1px solid; }
 .notice { border-color: var(--accent); } .error { border-color: var(--bad); color: var(--bad); }

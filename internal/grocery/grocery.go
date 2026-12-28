@@ -30,6 +30,11 @@ type Meal struct {
 type Item struct {
 	Key, Title, HTML string
 	Foods            []string
+
+	Food  string // its name alone; "" = nothing to look for in a shop
+	Aisle string // by Mealie's label
+	Shelf string // where it is in the household's shop; "" = not known
+	Need  Need
 }
 
 type kind int
@@ -99,8 +104,8 @@ func aisleRank(a string) int {
 }
 
 // Build adds everything up. People keep some things at home: those come as
-// one last item to check rather than one each.
-func Build(week time.Time, meals []Meal) []Item {
+// one last item to check rather than one each. Foods in never are left out.
+func Build(week time.Time, meals []Meal, never ...string) []Item {
 	lines := map[string]*line{}
 	for _, m := range meals {
 		for _, in := range m.Lines {
@@ -108,7 +113,11 @@ func Build(week time.Time, meals []Meal) []Item {
 		}
 	}
 	var buy, check []*line
+	leave := neverBuy(never)
 	for _, l := range lines {
+		if leave.has(l) {
+			continue
+		}
 		if l.athome() {
 			check = append(check, l)
 		} else {
@@ -126,15 +135,37 @@ func Build(week time.Time, meals []Meal) []Item {
 		if l.late && (l.aisle == "meat" || l.aisle == "seafood") {
 			h += "<p>Some of it is for Wednesday or later: freeze that part, and thaw it in the fridge the day before.</p>"
 		}
-		out = append(out, Item{Key: l.key, Title: l.title(), HTML: h + tag, Foods: l.foods})
+		it := Item{Key: l.key, Title: l.title(), HTML: h + tag, Foods: l.foods, Aisle: l.aisle, Need: l.need()}
+		if !l.unparsed {
+			it.Food = l.name
+		}
+		out = append(out, it)
 	}
 	if len(check) > 0 {
 		var names []string
 		for _, l := range check {
 			names = append(names, l.title())
 		}
-		out = append(out, Item{Key: "check", Title: fmt.Sprintf("Check at home: %s", plural(float64(len(check)), "thing")), HTML: list(names) + tag})
+		out = append(out, Item{Key: "check", Title: fmt.Sprintf("Check at home: %s", plural(float64(len(check)), "thing")), HTML: checklist(names) + tag})
 	}
+	return out
+}
+
+// Buys lists the foods a recipe puts on the grocery list: not what's left out
+// of it, nor what is only checked at home.
+func Buys(r mealie.Recipe, never ...string) []plan.Buy {
+	lines := map[string]*line{}
+	for _, in := range r.Ingredients {
+		add(lines, time.Time{}, Meal{Scale: 1}, in)
+	}
+	leave := neverBuy(never)
+	var out []plan.Buy
+	for _, l := range lines {
+		if !leave.has(l) && !l.athome() {
+			out = append(out, plan.Buy{Food: l.key, Fresh: l.aisle == "produce"})
+		}
+	}
+	slices.SortFunc(out, func(a, b plan.Buy) int { return strings.Compare(a.Food, b.Food) })
 	return out
 }
 
@@ -510,6 +541,9 @@ func plural(n float64, unit string) string {
 	}
 	return s + "s"
 }
+
+// Number writes an amount with the fractions a kitchen uses.
+func Number(n float64) string { return number(n) }
 
 func number(n float64) string {
 	whole := math.Floor(n + 0.005)

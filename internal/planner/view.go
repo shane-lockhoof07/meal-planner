@@ -16,17 +16,24 @@ import (
 
 // Meal is one line of the week, for people to read.
 type Meal struct {
-	Slot      string `json:"-"` // "" = not a meal to cook
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	RecipeID  string `json:"-"`
-	Slug      string `json:"-"`
-	Minutes   int    `json:"minutes,omitempty"`
-	Servings  string `json:"-"`
-	Why       string `json:"-"`
-	New       bool   `json:"new,omitempty"`
-	Changed   bool   `json:"-"` // a person planned or changed it
-	OverLimit bool   `json:"-"`
+	Slot      string    `json:"-"` // "" = not a meal to cook
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	RecipeID  string    `json:"-"`
+	Slug      string    `json:"-"`
+	Minutes   int       `json:"minutes,omitempty"`
+	Servings  string    `json:"-"`
+	Why       string    `json:"-"`
+	New       bool      `json:"new,omitempty"`
+	Changed   bool      `json:"-"` // a person planned or changed it
+	OverLimit bool      `json:"-"`
+	Versions  []Offered `json:"-"` // waiting for an answer
+}
+
+// Offered is a version of a meal's recipe to look at.
+type Offered struct {
+	ID   int64
+	Kind string
 }
 
 type Day struct {
@@ -44,6 +51,8 @@ type WeekView struct {
 	Draft    *store.Draft
 	Unparsed []string // planned recipes whose ingredients can't be added up
 	Recipes  int
+	ToBuy    int // different foods on the grocery list, about
+	Offered  int // versions of recipes to look at
 }
 
 // View reads a week for the web page.
@@ -58,7 +67,7 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 		return v, err
 	}
 	v.Recipes = len(w.recipes)
-	v.Targets = plan.Check(w.settings, now)
+	v.Targets, v.ToBuy = plan.Check(w.settings, now), plan.ToBuy(now)
 	if d, err := p.Store.Draft(ctx, start); err == nil {
 		v.Draft = &d
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -66,6 +75,16 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 	}
 	for d := 0; d < 7; d++ {
 		v.Days = append(v.Days, Day{Date: w.date(d), Name: plan.DayNames[d]})
+	}
+	all, err := p.Store.Versions(ctx)
+	if err != nil {
+		return v, err
+	}
+	offered := map[string][]Offered{}
+	for _, x := range all {
+		if x.State == "offered" && x.Week == start {
+			offered[x.RecipeID] = append(offered[x.RecipeID], Offered{x.ID, x.Kind})
+		}
 	}
 	meals := map[int]planMeal{}
 	listed := map[string]bool{}
@@ -83,6 +102,9 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 		case r != nil:
 			m.Kind, m.Name, m.RecipeID, m.Slug, m.Minutes, m.New = "recipe", r.Name, r.ID, r.Slug, r.Minutes, r.Suggested
 			meals[i] = planMeal{r.ID, e.RecipeScale}
+			m.Versions = offered[r.ID]
+			v.Offered += len(m.Versions)
+			delete(offered, r.ID) // once, if the recipe comes twice
 			limit := 0
 			if s.Reheat {
 				limit = w.settings.ReheatMin
@@ -252,6 +274,9 @@ func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChan
 				return errors.New("that recipe isn't in Mealie any more")
 			}
 			e.Title, e.RecipeID, e.RecipeScale = "", c.RecipeID, plan.Scale(s, w.settings.Servings, r.Servings)
+			if c.Scale > 0 {
+				e.RecipeScale = c.Scale
+			}
 			if trades {
 				// A meal that moves takes along what somebody set on it. The
 				// planner's own amount is worked out again for the new day.

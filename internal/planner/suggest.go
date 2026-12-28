@@ -230,9 +230,14 @@ func (p *Planner) judge(ctx context.Context, start string) error {
 			if err != nil {
 				return err
 			}
+			copies, err := p.Store.RecipeCopies(ctx)
+			if err != nil {
+				return err
+			}
 			still = map[string]bool{}
 			for _, e := range entries {
 				still[e.RecipeID] = true
+				still[copies[e.RecipeID]] = true // they liked it enough for a version of it
 			}
 		}
 		s.State = "rejected"

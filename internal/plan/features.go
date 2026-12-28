@@ -23,6 +23,17 @@ type Recipe struct {
 	Unparsed       int      // ingredient lines Mealie hasn't split up
 	DaysAgo        int      // since it was last planned; 0 = not lately
 	Suggested      bool     // a new one, on trial
+	Buys           []Buy    // what it puts on the grocery list
+	Of             string   // the recipe this is a version of; "" = none
+}
+
+// Dish is the same for a recipe and its versions: eating the one is eating
+// the other.
+func (r Recipe) Dish() string {
+	if r.Of != "" {
+		return r.Of
+	}
+	return r.ID
 }
 
 // Features a target, preference or aversion can name.

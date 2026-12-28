@@ -36,6 +36,7 @@ type Planner struct {
 	Model  string
 	// ChangeModel changes a week when asked (change.go); "" = Model.
 	ChangeModel string
+	KrogerURL   string        // for tests; "" = Kroger's own
 	Defaults    plan.Settings // this install's, until someone saves others
 
 	PromptAt, DraftAt, DraftNoticeAt, GroceriesAt, GroceriesNoticeAt schedule.Slot
@@ -45,12 +46,13 @@ type Planner struct {
 
 	WebLink string // this service's own page as a phone reaches it
 
-	draftNext, groceriesNext time.Time // after a failure: not again before this
+	draftNext, groceriesNext, versionsNext time.Time // after a failure: not again before this
 
-	drafting sync.Mutex // one draft at a time; it may wait hours for the model
-	busy     sync.Mutex // one change to a plan or list at a time; a long list can take minutes
-	cacheMu  sync.Mutex
-	cache    map[string]cached
+	drafting           sync.Mutex // one draft at a time; it may wait hours for the model
+	busy               sync.Mutex // one change to a plan or list at a time; a long list can take minutes
+	writing, accepting sync.Mutex // versions of recipes: one run, and one answer, at a time
+	cacheMu            sync.Mutex
+	cache              map[string]cached
 }
 
 // TopicContext and ConnectionContext bind sealed values to their rows.
@@ -79,7 +81,7 @@ func (p *Planner) Tick(ctx context.Context, now time.Time) error {
 	if at, due := p.PromptAt.Due(now, promptWindow); due {
 		asked = p.prompt(ctx, schedule.Week(at))
 	}
-	return errors.Join(asked, p.draft(ctx, now), p.draftNotice(ctx, now), p.groceries(ctx, now), p.groceriesNotice(ctx, now))
+	return errors.Join(asked, p.draft(ctx, now), p.versions(ctx, now), p.draftNotice(ctx, now), p.groceries(ctx, now), p.groceriesNotice(ctx, now))
 }
 
 func (p *Planner) prompt(ctx context.Context, week string) error {

@@ -186,6 +186,39 @@ func withList(t *testing.T) (*fixture, *list) {
 
 const testWeek = "2026-12-20"
 
+// The boxes on "Check at home" can be ticked, and stay ticked when the list
+// changes; the item isn't theirs because of it.
+func TestTicksAtHomeStay(t *testing.T) {
+	f, l := withList(t)
+	l.foods = map[string]float64{"olive oil": 1, "sesame oil": 1, "salt": 1}
+	run(t, f)
+	home := l.task("Check at home: 2 things")
+	if home == nil {
+		t.Fatalf("%v", l.tasks)
+	}
+	html := home["description"].(string)
+	home["description"] = strings.Replace(html, `data-checked="false"`, `data-checked="true"`, 1)
+	l.foods["cooking spray"] = 1
+	if r := run(t, f); r.Updated != 1 || r.LeftAlone != 0 {
+		t.Fatalf("%+v", r)
+	}
+	html = l.task("Check at home: 3 things")["description"].(string)
+	ticked := html[strings.Index(html, `data-checked="true"`):]
+	if strings.Count(html, `data-checked="true"`) != 1 || strings.Index(ticked, "Olive oil") > strings.Index(ticked, "</li>") {
+		t.Error(html)
+	}
+}
+
+func TestListStartsAtTheFirstAisle(t *testing.T) {
+	f, l := withList(t)
+	l.foods = map[string]float64{"olive oil": 1, "carrot": 1, "onion": 1}
+	run(t, f)
+	at := func(title string) float64 { return l.task(title)["position"].(float64) }
+	if !(at("Carrots, 2") < at("Onions, 2") && at("Onions, 2") < at("Check at home: 1 thing")) {
+		t.Errorf("%v", l.tasks)
+	}
+}
+
 func run(t *testing.T, f *fixture) Result {
 	t.Helper()
 	r, err := f.p.MakeGroceries(context.Background(), testWeek)
@@ -261,7 +294,7 @@ func TestLongListAndRateLimit(t *testing.T) {
 func TestSplitsIngredientsFirst(t *testing.T) {
 	f, l := withList(t)
 	l.raw = true
-	if _, err := f.p.GroceryList(context.Background(), testWeek); err != nil || !l.raw {
+	if _, _, _, err := f.p.GroceryList(context.Background(), testWeek); err != nil || !l.raw {
 		t.Fatal("only showing the list changed the recipe:", err)
 	}
 	if run(t, f); l.raw || l.titles() != "2: Leeks, 2 | Onions, 2" {

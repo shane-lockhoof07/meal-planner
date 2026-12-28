@@ -57,6 +57,7 @@ type Recipe struct {
 	Tags         []Organizer  `json:"tags"`
 	UpdatedAt    string       `json:"updatedAt"`
 	Ingredients  []Ingredient `json:"recipeIngredient"`
+	Instructions []Step       `json:"recipeInstructions"`
 }
 
 // Organizer is a category or a tag.

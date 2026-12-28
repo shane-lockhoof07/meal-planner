@@ -17,6 +17,7 @@
   "pages": [
     {"name": "week", "route": "/", "files": ["internal/planner/view.go"], "wide": true},
     {"name": "choices", "route": "/", "files": ["internal/planner/view.go"], "click": "css=a[href$=\"/tue-dinner\"]", "wide": true},
+    {"name": "version", "route": "/version/1", "files": ["internal/web/versions.go", "internal/planner/versions.go"], "wide": true},
     {"name": "settings", "route": "/settings"},
     {"name": "sign-in", "route": "/login"}
   ]

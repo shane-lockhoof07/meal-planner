@@ -31,12 +31,12 @@ func Breaks(st Settings, before, after []*Recipe) []string {
 	uses, used := map[string][]string{}, map[string]int{}
 	for _, r := range before {
 		if r != nil {
-			used[r.ID]++
+			used[r.Dish()]++
 		}
 	}
 	for i, r := range after {
 		if r != nil {
-			uses[r.ID] = append(uses[r.ID], Slots[i].Name())
+			uses[r.Dish()] = append(uses[r.Dish()], Slots[i].Name())
 		}
 	}
 	avoid := split(st.Avoid)
@@ -55,17 +55,17 @@ func Breaks(st Settings, before, after []*Recipe) []string {
 			out = append(out, fmt.Sprintf("%s takes %d minutes, and %s has %d at most", r.Name, r.Minutes, name, l))
 		}
 		// Moving a meal within the week doesn't make it more of a repeat.
-		if r.DaysAgo > 0 && r.DaysAgo <= RepeatDays && !planned(before, r.ID) {
+		if r.DaysAgo > 0 && r.DaysAgo <= RepeatDays && !planned(before, r.Dish()) {
 			out = append(out, fmt.Sprintf("%s was eaten %d days before this week", r.Name, r.DaysAgo))
 		}
 		for _, f := range avoid {
-			if r.Features[f] && !planned(before, r.ID) {
+			if r.Features[f] && !planned(before, r.Dish()) {
 				out = append(out, fmt.Sprintf("%s has %s, which the household avoids", r.Name, strings.ReplaceAll(f, "_", " ")))
 			}
 		}
-		if len(uses[r.ID]) > max(1, used[r.ID]) && !said[r.ID] {
-			said[r.ID] = true
-			out = append(out, fmt.Sprintf("%s would be on %s", r.Name, strings.Join(uses[r.ID], " and ")))
+		if len(uses[r.Dish()]) > max(1, used[r.Dish()]) && !said[r.Dish()] {
+			said[r.Dish()] = true
+			out = append(out, fmt.Sprintf("%s would be on %s", r.Name, strings.Join(uses[r.Dish()], " and ")))
 		}
 	}
 	targets, _ := ParseTargets(st.Targets)
@@ -80,7 +80,7 @@ func Breaks(st Settings, before, after []*Recipe) []string {
 
 func planned(week []*Recipe, id string) bool {
 	for _, r := range week {
-		if r != nil && r.ID == id {
+		if r != nil && r.Dish() == id {
 			return true
 		}
 	}
@@ -106,9 +106,12 @@ var (
 	otherMeat = words(`gelatin|lard|suet|tallow|worcestershire|meat|meatball|rabbit|goose|liver`)
 	otherFish = words(`oyster|octopus|calamari|crawfish|crayfish|monkfish|flounder|caviar`)
 	// These have the word in them and no meat or fish.
-	notMeat = words(`goat(?:'?s|’s)? (?:cheese|milk|yogurt|yoghurt|butter)|oyster mushroom|oyster cracker|coconut meat`)
-	nuts    = words(`nut|peanut|walnut|hazelnut|almond|pecan|cashew|pistachio|macadamia`)
-	berries = words(`berry|berries|strawberry|strawberries|blueberry|blueberries|raspberry|raspberries|blackberry|blackberries|cranberry|cranberries`)
+	notMeat  = words(`goat(?:'?s|’s)? (?:cheese|milk|yogurt|yoghurt|butter)|oyster mushroom|oyster cracker|coconut meat`)
+	nuts     = words(`nut|peanut|walnut|hazelnut|almond|pecan|cashew|pistachio|macadamia`)
+	oyster   = words(`oyster`)
+	wheat    = words(`wheat|flour|bread|breadcrumb|panko|pasta|spaghetti|penne|linguine|fettuccine|macaroni|rigatoni|orzo|couscous|noodle|flour tortilla|bun|pita|naan|bulgur|farro|barley|seitan|gnocchi|cracker|soy sauce`)
+	soyFoods = words(`soy|soy sauce|tamari|tofu|tempeh|edamame|miso`)
+	berries  = words(`berry|berries|strawberry|strawberries|blueberry|blueberries|raspberry|raspberries|blackberry|blackberries|cranberry|cranberries`)
 )
 
 // MeatFree: nothing in it is, or is made from, meat or fish. Unlike the
@@ -148,6 +151,12 @@ func (r Recipe) HasFood(food string) bool {
 		return anyOf(nuts)
 	case "berry":
 		return anyOf(berries)
+	case "shellfish":
+		return anyOf(shellfish) || anyOf(oyster)
+	case "wheat":
+		return anyOf(wheat)
+	case "soy":
+		return anyOf(soyFoods)
 	case "dairy":
 		for _, f := range r.Foods {
 			if dairy.MatchString(notDairy.ReplaceAllString(f, "")) {
@@ -169,9 +178,11 @@ func (r Recipe) HasFood(food string) bool {
 	return false
 }
 
-// foodWords writes a food so that one and several look the same: lower case,
+// FoodWords writes a food so that one and several look the same: lower case,
 // single spaces, plural endings cut. What's left needn't be a word ("olif"),
 // as long as both sides are cut alike.
+func FoodWords(s string) string { return foodWords(s) }
+
 func foodWords(s string) string {
 	ws := strings.FieldsFunc(strings.ToLower(s), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
 	for i, w := range ws {

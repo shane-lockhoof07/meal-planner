@@ -60,9 +60,21 @@ type Settings struct {
 	Note           string `json:"note"`            // anything else the model should know
 	MaxSuggestions int    `json:"max_suggestions"` // new recipes a week; 0 = none
 	Feeds          string `json:"feeds"`           // recipe sites' RSS feeds, one per line
+	NeverBuy       string `json:"never_buy"`       // foods the grocery list leaves out, comma separated
+	FewerItems     int    `json:"fewer_items"`     // how much a short grocery list counts: 0 = not, 3 = a lot
+	Versions       bool   `json:"versions"`        // have the model write simpler and premade versions after a draft
+	KeepOut        string `json:"keep_out"`        // foods no such version may bring in, comma separated
 }
 
-func Defaults() Settings { return Settings{Servings: 3, WeeknightMin: 45, ReheatMin: 30} }
+func Defaults() Settings {
+	return Settings{Servings: 3, WeeknightMin: 45, ReheatMin: 30, NeverBuy: "salt, black pepper", FewerItems: 2, Versions: true}
+}
+
+// Never lists the foods that are never put on the grocery list.
+func (s Settings) Never() []string { return split(s.NeverBuy) }
+
+// KeepOuts lists the foods a version of a recipe may not bring in.
+func (s Settings) KeepOuts() []string { return split(s.KeepOut) }
 
 // Check reports the first thing wrong with the settings.
 func (s Settings) Check() error {
@@ -74,6 +86,9 @@ func (s Settings) Check() error {
 	}
 	if s.MaxSuggestions < 0 || s.MaxSuggestions > 5 {
 		return fmt.Errorf("new recipes a week must be 0 to 5")
+	}
+	if s.FewerItems < 0 || s.FewerItems > 3 {
+		return fmt.Errorf("fewer things to buy must be 0 to 3")
 	}
 	if _, err := ParseTargets(s.Targets); err != nil {
 		return err
@@ -159,6 +174,7 @@ type solver struct {
 	solo          [][]float64 // what a recipe costs in a slot by itself
 	open          []int       // slots to fill
 	pickCost      []float64   // what it costs not to follow the model there
+	basket        basket
 }
 
 // Solve fills the open slots as well as the recipes allow.
@@ -193,6 +209,7 @@ func newSolver(p Problem) *solver {
 		s.solo = append(s.solo, row)
 		s.pickCost = append(s.pickCost, 8)
 	}
+	s.basket = newBasket(p)
 	s.doubtPicks()
 	return s
 }
@@ -253,7 +270,7 @@ func (s *solver) cost(a Plan) float64 {
 	for i := range Slots {
 		if _, fixed := s.Fixed[i]; !fixed {
 			if a[i] < 0 {
-				c += 40
+				c += 40 + mostNew*s.basket.each // never cheaper than cooking something
 			} else {
 				c += s.solo[i][a[i]]
 			}
@@ -265,7 +282,7 @@ func (s *solver) cost(a Plan) float64 {
 		if r == nil {
 			continue
 		}
-		uses[r.ID]++
+		uses[r.Dish()]++
 		if r.Protein != "" {
 			protein[r.Protein]++
 		}
@@ -276,6 +293,7 @@ func (s *solver) cost(a Plan) float64 {
 	for _, b := range batches {
 		c += s.batchCost(a, b)
 	}
+	c += s.basketCost(a)
 	for _, n := range uses {
 		c += 30 * float64((n-1)*(n-1))
 	}

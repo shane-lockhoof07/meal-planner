@@ -11,7 +11,8 @@ describes the behaviour the household relies on: read it before changing what th
 - `internal/plan/`: the rules (targets, freshness, what a recipe contains).
 - `internal/planner/`: drafting the week, asking the model, suggestions, groceries, the view.
 - `internal/grocery/`: adding up ingredients; `names.go` lists names for the same food.
-- `internal/mealie/`, `internal/vikunja/`, `internal/notify/` (ntfy), `internal/modelhub/`:
+- `internal/mealie/`, `internal/vikunja/`, `internal/notify/` (ntfy), `internal/modelhub/`,
+  `internal/kroger/` (aisles and prices):
   clients for the outside services.
 - `internal/store/`: Postgres, with `migrations/NNN_name.sql` applied at start.
 - `internal/demo/`: demo mode (`MEALS_DEMO=true`): made-up recipes, and stand-ins for Mealie and
@@ -26,7 +27,9 @@ describes the behaviour the household relies on: read it before changing what th
   ticked or deleted by a person. Keep that true for every change that writes to Mealie or
   Vikunja.
 - **The rules have the last word.** A model only chooses from a shortlist and its answer is
-  checked; with no model, or a late one, the rules plan alone. Nothing is made up by a model.
+  checked; with no model, or a late one, the rules plan alone. The one thing a model writes is another
+  version of a recipe (`planner/versions.go`): checked, shown next to the original, and saved as
+  a recipe of its own only when somebody accepts it. The original is never changed.
 - **Privacy:** notifications carry only general words and counts, never dish names or
   requests, and those are not logged either. ntfy topics and tokens are stored encrypted.
 - **Targets are a guide, not allergy or medical advice.** Don't word anything as if it were.
@@ -40,7 +43,7 @@ describes the behaviour the household relies on: read it before changing what th
 `go mod verify`, `go vet ./...`, `gofmt -l .` (must print nothing), `go test -p 1 -race ./...`.
 The database tests need `TEST_DATABASE_URL` (a database whose name contains "test") and skip
 without it, so a green run without one has not tested the store. Tests use fakes for Mealie,
-Vikunja, ntfy and model-hub: never call the real services from a test.
+Vikunja, ntfy, model-hub and Kroger: never call the real services from a test.
 
 A PR that changes the page gets before/after screenshots of the demo in a comment
 (`.github/screenshots/`); a new page needs adding to `pages.json` there.

@@ -44,7 +44,8 @@ type MealChange struct {
 	Meal, From, To  string // for people to read
 	RecipeID, Title string // a recipe, or what happens instead of cooking
 	Minutes         int
-	Was             string // the entry's fingerprint; "" = nothing was planned
+	Was             string  // the entry's fingerprint; "" = nothing was planned
+	Scale           float64 // how much of the recipe to make; 0 = worked out
 }
 
 // Proposal is what the model made of a request.

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"meal-planner/internal/mealie"
+	"meal-planner/internal/planner"
 )
 
 // recipes are made up: enough main courses for two weeks without repeats, and
@@ -51,5 +52,37 @@ func recipe(name string, servings float64, minutes int, category string, lines .
 		in.Food = &mealie.Food{ID: strings.ReplaceAll(food, " ", "-"), Name: food}
 		r.Ingredients = append(r.Ingredients, in)
 	}
+	for _, s := range steps[name] {
+		r.Instructions = append(r.Instructions, mealie.Step{Text: s})
+	}
 	return r
 }
+
+// steps are only written out for the recipe that has a version to look at.
+var steps = map[string][]string{"Chickpea curry": {
+	"Cook the brown rice.",
+	"Fry the chopped onion with curry spices until soft, about 8 minutes.",
+	"Add the tomato and the drained chickpeas, and simmer for 10 minutes.",
+	"Stir in the spinach until it wilts, and serve over the rice.",
+}}
+
+// curry is a version as a model might write it: the demo has no model.
+var curry = planner.Rewrite{Minutes: 15,
+	Lines: []planner.VersionLine{
+		{From: -1, Quantity: 1, Unit: "jar", Food: "tikka masala simmer sauce", Premade: true},
+		{From: 0, Quantity: 2, Unit: "can", Food: "chickpea"},
+		{From: -1, Quantity: 2, Unit: "packet", Food: "ready-cooked brown rice", Premade: true},
+		{From: 2, Quantity: 5, Unit: "ounce", Food: "spinach"},
+		{From: -1, Quantity: 1, Food: "lemon"},
+	},
+	Steps: []string{
+		"Warm the simmer sauce in a wide pan with the drained chickpeas for 8 minutes.",
+		"Stir in the spinach until it wilts, and squeeze in half of the lemon.",
+		"Heat the ready-cooked rice as its packet says, and serve with the rest of the lemon in wedges.",
+	},
+	Flavours: []planner.Flavour{{What: "warm curry spices and tomato", From: "tikka masala simmer sauce"}, {What: "soft greens", From: "spinach"}},
+	Swaps: []planner.Swap{
+		{From: "tomato, onion and spices", To: "tikka masala simmer sauce", Why: "The jar has all three, cooked down already."},
+		{From: "brown rice", To: "ready-cooked brown rice", Why: "Two minutes instead of forty."},
+		{From: "nothing", To: "lemon", Why: "Something fresh and sharp lifts a sauce from a jar."},
+	}}

@@ -56,6 +56,17 @@ func newServices() http.Handler {
 	m.HandleFunc("DELETE /api/households/mealplans/{id}", s.deleteEntry)
 	m.HandleFunc("GET /api/recipes", s.list)
 	m.HandleFunc("GET /api/recipes/{id}", s.recipe)
+	m.HandleFunc("PATCH /api/recipes/{id}", s.patchRecipe)
+	m.HandleFunc("DELETE /api/recipes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		delete(s.recipes, r.PathValue("id"))
+		reply(w, map[string]any{})
+	})
+	m.HandleFunc("POST /api/recipes/{id}/duplicate", s.duplicate)
+	m.HandleFunc("GET /api/organizers/tags", none)
+	m.HandleFunc("POST /api/organizers/tags", named)
+	m.HandleFunc("GET /api/foods", none)
+	m.HandleFunc("POST /api/foods", named)
+	m.HandleFunc("GET /api/units", none)
 	m.HandleFunc("GET /api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, []vikunja.Project{{ID: requestsID, Title: "Meal requests"}, {ID: groceriesID, Title: "Groceries"}})
 	})
@@ -133,6 +144,43 @@ func (s *services) recipe(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	reply(w, x)
+}
+
+// The demo has no foods, units or tags of its own: whatever is asked for is
+// made on the spot.
+func none(w http.ResponseWriter, r *http.Request) { reply(w, map[string]any{"items": []any{}}) }
+
+func named(w http.ResponseWriter, r *http.Request) {
+	var x struct{ Name string }
+	_ = json.NewDecoder(r.Body).Decode(&x)
+	slug := strings.ReplaceAll(strings.ToLower(x.Name), " ", "-")
+	reply(w, map[string]any{"id": slug, "name": x.Name, "slug": slug})
+}
+
+func (s *services) duplicate(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.recipes[r.PathValue("id")]
+	var as struct{ Name string }
+	if err := json.NewDecoder(r.Body).Decode(&as); err != nil || !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.next++
+	x.ID = fmt.Sprintf("copy-%d", s.next)
+	x.Slug, x.Name = x.ID, as.Name
+	s.recipes[x.ID] = x
+	reply(w, x)
+}
+
+func (s *services) patchRecipe(w http.ResponseWriter, r *http.Request) {
+	x, ok := s.recipes[r.PathValue("id")]
+	x.Ingredients, x.Instructions = nil, nil // sent whole
+	if err := json.NewDecoder(r.Body).Decode(&x); err != nil || !ok {
+		http.NotFound(w, r)
+		return
+	}
+	x.UpdatedAt = time.Now().Format(time.RFC3339Nano)
+	s.recipes[x.ID] = x
 	reply(w, x)
 }
 
