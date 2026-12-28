@@ -3,8 +3,10 @@ package grocery
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"meal-planner/internal/kroger"
+	"meal-planner/internal/mealie"
 )
 
 func product(name, size string, cents int, categories ...string) kroger.Product {
@@ -16,7 +18,7 @@ func TestFits(t *testing.T) {
 	for food, names := range map[string]struct{ yes, no []string }{
 		"coconut milk":         {[]string{"Thai Kitchen® Unsweetened Coconut Milk", "Kroger® Coconut Milk 13.5 oz Can"}, []string{"Califia Farms Toasted Coconut Almond Milk"}},
 		"Thai basil":           {[]string{"Thai Basil", "Fresh Thai Basil Bunch"}, []string{"Thai Basil Chicken Spring Rolls 12.35 oz"}},
-		"White cheddar cheese": {[]string{"Kroger® Sharp White Cheddar Cheese Block"}, []string{"Pasta Roni White Cheddar Shells & Cheese"}},
+		"White cheddar cheese": {[]string{"Kroger® Sharp White Cheddar Cheese Block"}, []string{"Pasta Roni White Cheddar Shells & Cheese", "Annie's™ Organic Shells Pasta and White Cheddar Cheese"}},
 		"Fresh dill":           {[]string{"Fresh Dill", "Simple Truth Organic® Dill 0.5 oz"}, []string{"OH SNAP! Chil-Lime Bites Fresh Dill Pickle Snack Pack 3.25 oz"}},
 		"Onions":               {[]string{"Fresh Yellow Onions", "Onions - 3 lb Bag"}, []string{"Green Onions", "French's Crispy Fried Onions", "Onion Powder"}},
 		"Prawns (shrimp)":      {[]string{"Kroger® Raw Jumbo Shrimp Peeled & Deveined"}, []string{"Jumbo Shrimp Cocktail"}},
@@ -29,13 +31,15 @@ func TestFits(t *testing.T) {
 		"Parmesan cheese":      {[]string{"Kroger® Parmesan Shredded Cheese"}, []string{"Garlic Parmesan Wing Sauce"}},
 		"Jalapeños":            {[]string{"Fresh Jalapeno Peppers"}, []string{"Jalapeno Poppers"}},
 		"Red bell peppers":     {[]string{"Fresh Red Bell Pepper"}, []string{"Roasted Red Bell Pepper Hummus"}},
-		"Skin-on salmon":       {[]string{"Kroger® Farm Raised Atlantic Salmon Portions"}, []string{"Salmon Burgers"}},
+		"Skin-on salmon":       {[]string{"Kroger® Farm Raised Atlantic Salmon Portions"}, []string{"Salmon Burgers", "Vita® Deli Sliced Smoked Wild Nova Salmon"}},
 		"Guacamole":            {[]string{"Wholly® Guacamole Chunky Guacamole Mild"}, nil},
 		"Cotija cheese":        {[]string{"Cacique® Cotija Part Skim Milk Cheese"}, nil},
 		"Ghee":                 {[]string{"Grass Fed Ghee Clarified Butter Spread"}, nil},
 		"Pickle":               {[]string{"Mt. Olive Kosher Dill Pickle Spears"}, []string{"Pickle Relish"}},
 		"Lemongrass paste":     {[]string{"Gourmet Garden Lemongrass Stir-In Paste"}, nil},
 		"Dried chickpeas":      {[]string{"Kroger® Dried Garbanzo Beans"}, []string{"Kroger® Garbanzo Beans"}},
+		"Jasmine rice":         {[]string{"Smart Way™ Jasmine Rice"}, []string{"Kroger® Instant Jasmine Rice"}},
+		"Black beans":          {[]string{"Kroger® Black Beans"}, nil},
 		"Garlic":               {[]string{"Garlic", "Garlic 3 ct"}, []string{"Garlic Powder", "Garlic Bread"}},
 	} {
 		l := Lookups(food)
@@ -59,7 +63,7 @@ func TestFits(t *testing.T) {
 func TestLookups(t *testing.T) {
 	for food, want := range map[string]string{
 		"Whole milk": "whole milk", "Japanese eggplants": "japanese eggplant|eggplant", "Prawns (shrimp)": "shrimp",
-		"Dried chickpeas": "dried chickpea", "Dried chana dal": "dried chana dal|chana dal", "Homemade Thai Red Curry Paste": "",
+		"Green chillies": "green chili", "Dried chickpeas": "dried chickpea", "Dried chana dal": "dried chana dal|chana dal", "Homemade Thai Red Curry Paste": "",
 	} {
 		var got []string
 		for _, l := range Lookups(food) {
@@ -80,6 +84,30 @@ func TestFitting(t *testing.T) {
 	}
 	if got := Fitting(l, "produce", all[:2]); len(got) != 0 {
 		t.Error("a can for fresh spinach:", got)
+	}
+}
+
+func TestCoconutMilkToCookWith(t *testing.T) {
+	all := []kroger.Product{product("Original Coconut Milk Half Gallon", "1/2 gal", 349, "Dairy"), product("Coconut Milk", "13.5 fl oz", 199, "International")}
+	if got := Fitting(Lookups("Coconut milk")[0], "", all); len(got) != 1 || got[0].Cents != 199 {
+		t.Error(got)
+	}
+}
+
+func TestNeedByFood(t *testing.T) {
+	week := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	q := func(n float64) *float64 { return &n }
+	cup := units["cup"]
+	items := Build(week, []Meal{{Scale: 1, Lines: []mealie.Ingredient{
+		{Quantity: q(0.5), Unit: cup, Food: &mealie.Food{Name: "fresh dill"}}, {Quantity: q(3), Food: &mealie.Food{Name: "scallion"}},
+		{Quantity: q(3), Unit: cup, Food: &mealie.Food{Name: "chicken broth"}}}}})
+	packs := map[string]int{}
+	for _, it := range items {
+		p := map[string]kroger.Product{"fresh dill": product("x", "0.5 oz", 249), "green onion": product("x", "1 each", 119), "chicken broth": product("x", "14.5 oz", 100)}[Plain(it.Food)]
+		_, packs[Plain(it.Food)] = Cost(it.Need, p)
+	}
+	if packs["fresh dill"] != 1 || packs["green onion"] != 1 || packs["chicken broth"] != 2 {
+		t.Error(packs)
 	}
 }
 

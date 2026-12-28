@@ -323,6 +323,19 @@ func TestVersionsInTheNight(t *testing.T) {
 	}
 }
 
+func TestNewIngredientsHaveRealMeasures(t *testing.T) {
+	r := Rewrite{Lines: []VersionLine{{From: -1, Quantity: 2, Unit: "cups", Food: "rice"}, {From: -1, Quantity: 1, Unit: "jar", Food: "salsa"}, {From: -1, Quantity: 1, Unit: "tbsp", Food: "honey"}}}.asRecipe(stew())
+	if u := r.Ingredients[0].Unit; u.StandardUnit != "cup" || u.StandardQuantity != 1 {
+		t.Errorf("%+v", u)
+	}
+	if u := r.Ingredients[2].Unit; u.StandardUnit != "fluid_ounce" || u.StandardQuantity != 0.5 {
+		t.Errorf("%+v", u)
+	}
+	if u := r.Ingredients[1].Unit; u.StandardUnit != "" {
+		t.Errorf("%+v", u)
+	}
+}
+
 func TestFlavoursTheWrongWayRound(t *testing.T) {
 	job := versionJob{kind: Premade, recipe: stew(), settings: plan.Defaults()}
 	x := simplerStew()

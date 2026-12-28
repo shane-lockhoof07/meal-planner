@@ -86,6 +86,17 @@ func (s *shelves) find(ctx context.Context, food, aisle string, need grocery.Nee
 	if had && json.Unmarshal(old.Found, &fitting) != nil {
 		had, fitting = false, nil
 	}
+	if len(fitting) > 0 {
+		// By today's rules: a newer version may be stricter.
+		all := fitting
+		fitting = nil
+		for _, n := range names {
+			if fitting = grocery.Fitting(n, aisle, all); len(fitting) > 0 {
+				break
+			}
+		}
+		had = len(fitting) > 0
+	}
 	if had && time.Since(old.LookedAt) < priceLife || s.down {
 		return grocery.Cheapest(need, fitting)
 	}
