@@ -80,6 +80,7 @@ type Handler struct {
 	writing        map[string]bool
 	writingEnded   map[string]string
 	calendarStates map[string]calendarState // sign-ins on their way through Google
+	asking         map[string]bool          // by meal: a question while cooking, on its way
 	wg             sync.WaitGroup
 }
 
@@ -88,7 +89,7 @@ func New(st *store.Store, p *planner.Planner, log *slog.Logger) *Handler {
 		PerPerson: NewLimiter(5, time.Minute), Global: NewLimiter(20, 15*time.Second),
 		drafting: map[string]bool{}, failed: map[string]bool{},
 		changing: map[string]bool{}, changeFailed: map[string]bool{}, offers: map[string]*offer{},
-		writing: map[string]bool{}, writingEnded: map[string]string{}}
+		writing: map[string]bool{}, writingEnded: map[string]string{}, asking: map[string]bool{}}
 }
 
 // Strip takes the prefix off a request's path when it's there, so the page
@@ -149,6 +150,13 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /calendar/finish", h.auth(h.finishCalendar))
 	m.HandleFunc("GET /prep/{recipe}", h.auth(h.prep))
 	m.HandleFunc("POST /prep/{recipe}", h.auth(h.savePrep))
+	m.HandleFunc("GET /cook.js", asset("text/javascript; charset=utf-8", cookJS))
+	m.HandleFunc("GET /cook", h.auth(h.cookNext))
+	m.HandleFunc("GET /cook/{date}/{meal}", h.auth(h.cook))
+	m.HandleFunc("POST /cook/{date}/{meal}", h.auth(h.cookDo))
+	m.HandleFunc("GET /cook/recipe/{recipe}", h.auth(h.cook))
+	m.HandleFunc("POST /cook/recipe/{recipe}", h.auth(h.cookDo))
+	m.HandleFunc("GET /open/{to...}", h.open)
 	m.HandleFunc("POST /requests", h.auth(h.request))
 	m.HandleFunc("GET /settings", h.auth(h.settings))
 	m.HandleFunc("POST /settings", h.auth(h.saveSettings))
@@ -361,6 +369,7 @@ var notices = map[string]string{
 	"calendar-test": "There is a test event in the calendar, about three minutes from now.",
 	"prep":          "Saved. The reminders and the calendar follow within ten minutes.",
 	"busy":          "The planner is busy. Try again in a few minutes.",
+	"no-cooking":    "There is nothing left to cook today.",
 }
 
 func (h *Handler) week(w http.ResponseWriter, r *http.Request, s *session) {

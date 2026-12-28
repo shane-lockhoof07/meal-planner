@@ -66,7 +66,13 @@ func newServices() http.Handler {
 	m.HandleFunc("POST /api/organizers/tags", named)
 	m.HandleFunc("GET /api/foods", none)
 	m.HandleFunc("POST /api/foods", named)
-	m.HandleFunc("GET /api/units", none)
+	m.HandleFunc("GET /api/units", func(w http.ResponseWriter, r *http.Request) {
+		items := []mealie.Unit{}
+		for u := range units {
+			items = append(items, mealie.Unit{Name: u})
+		}
+		reply(w, map[string]any{"items": items})
+	})
 	m.HandleFunc("GET /api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, []vikunja.Project{{ID: requestsID, Title: "Meal requests"}, {ID: groceriesID, Title: "Groceries"}})
 	})
@@ -147,7 +153,7 @@ func (s *services) recipe(w http.ResponseWriter, r *http.Request) {
 	reply(w, x)
 }
 
-// The demo has no foods, units or tags of its own: whatever is asked for is
+// The demo has no foods or tags of its own: whatever is asked for is
 // made on the spot.
 func none(w http.ResponseWriter, r *http.Request) { reply(w, map[string]any{"items": []any{}}) }
 

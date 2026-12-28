@@ -77,7 +77,7 @@ week's page and when you open a meal:
 - *Ready-made*, for dinners from Monday to Friday: starts from something bought ready, such
   as a jar of curry sauce or a kit, with a few fresh things to lift it.
 
-This is the only thing a model writes that you cook from, so read it before you use it. It's
+A model writes these, and you cook from them, so read one before you use it. It's
 checked by rules (nothing you avoid or keep out, the same main protein, steps and
 ingredients that agree, not more to buy), but whether it tastes good is for you to say. The
 page shows it next to the recipe. Only when you accept is it saved in Mealie, as a recipe of
@@ -94,6 +94,26 @@ Tailscale Serve; don't put it on the public internet.
 
 For Home Assistant and the like, `GET /api/today` gives the week, tonight's dinner and the
 number of open groceries, with a read-only token: see [docs/home-assistant.md](docs/home-assistant.md).
+
+## Cooking
+
+"Cook" beside a meal, or in the menu for what is next today, opens it for a phone beside the
+stove: the ingredients to tick off, then one step at a time in large letters, with the amounts
+that step uses for as many as you cook for, and a button for each time it mentions. The screen stays on while
+it's open. Timers sound only while the page is open too, so leave it in front for those. Your place, ticks and timers are kept
+on that phone.
+
+**Asking.** With a model, "Ask" answers questions about the recipe and the step you're at, and
+"Don't have it" beside an ingredient looks for something else. A swap comes with its amounts and
+with the steps rewritten. It's checked (nothing you keep out, no step that still uses what is
+gone), and it says when it brings in a common allergen, going by the names. Nothing changes until
+you tap "Use it", and then for this time only: the recipe, the plan and the grocery list stay as
+they are. You can undo it, or save it as your version: a recipe of its own in Mealie, which the
+planner counts as the same dish. Swaps and questions are kept for 60 days. A model can be wrong:
+go by your eyes, a thermometer and the label.
+
+Other systems can link to `/open/cook/2026-12-27/dinner` (or `/open/cook` for the next meal):
+that passes on to the page with your sign-in, which a direct link from another site can't.
 
 ## The grocery list
 

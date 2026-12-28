@@ -19,6 +19,8 @@
     {"name": "choices", "route": "/", "files": ["internal/planner/view.go"], "click": "css=a[href$=\"/tue-dinner\"]", "wide": true},
     {"name": "version", "route": "/version/1", "files": ["internal/web/versions.go", "internal/planner/versions.go"], "wide": true},
     {"name": "start-ahead", "route": "/prep/lemon-chicken-and-farro", "files": ["internal/web/prep.go", "internal/planner/prep.go"]},
+    {"name": "cook", "route": "/cook/recipe/chickpea-curry", "files": ["internal/web/cook.go", "internal/web/static/cook.js", "internal/planner/cook.go", "internal/planner/cooktext.go"], "click": "Start cooking"},
+    {"name": "cook-ask", "route": "/cook/recipe/chickpea-curry", "files": ["internal/web/cook.go", "internal/web/static/cook.js", "internal/planner/cookask.go"], "click": "Ask"},
     {"name": "settings", "route": "/settings"},
     {"name": "sign-in", "route": "/login"}
   ]

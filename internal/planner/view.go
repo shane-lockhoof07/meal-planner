@@ -17,6 +17,8 @@ import (
 // Meal is one line of the week, for people to read.
 type Meal struct {
 	Slot      string     `json:"-"` // "" = not a meal to cook
+	Date      string     `json:"-"`
+	Meal      string     `json:"-"` // lunch | dinner
 	Kind      string     `json:"kind"`
 	Name      string     `json:"name"`
 	RecipeID  string     `json:"-"`
@@ -95,7 +97,7 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 	}
 	listed := map[string]bool{}
 	for i, s := range plan.Slots {
-		m := &Meal{Slot: s.Key, Kind: "open", Name: "Nothing planned"}
+		m := &Meal{Slot: s.Key, Date: w.date(s.Day), Meal: s.Meal, Kind: "open", Name: "Nothing planned"}
 		e, taken := w.entries[i]
 		if taken {
 			if _, mine := w.mine(s.Key); mine {

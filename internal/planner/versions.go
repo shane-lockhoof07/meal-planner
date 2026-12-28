@@ -49,6 +49,7 @@ type VersionLine struct {
 	Food     string  `json:"food"`
 	Note     string  `json:"note"`
 	Premade  bool    `json:"premade,omitempty"`
+	Title    string  `json:"title,omitempty"` // a heading over it, on a new line
 }
 
 func (l VersionLine) String() string {
@@ -806,12 +807,7 @@ func (p *Planner) Version(ctx context.Context, id int64) (VersionView, error) {
 	for _, s := range r.Instructions {
 		out.StepsBefore = append(out.StepsBefore, plain(s.Text))
 	}
-	had, now := plan.Describe(r), plan.Describe(rw.asRecipe(r))
-	for _, f := range []string{"nuts", "sesame", "fish", "shellfish", "egg", "dairy", "wheat", "soy"} {
-		if now.HasFood(f) && !had.HasFood(f) {
-			out.Brings = append(out.Brings, f)
-		}
-	}
+	out.Brings = brings(r, rw.asRecipe(r))
 	return out, nil
 }
 
