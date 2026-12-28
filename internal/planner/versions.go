@@ -624,7 +624,7 @@ func (p *Planner) MakeVersions(ctx context.Context, start, slot, kind string) (i
 					if !ok {
 						return ""
 					}
-					if x, ok := shop.find(ctx, food, at); ok {
+					if x, ok := shop.find(ctx, food, at, grocery.Need{}); ok {
 						return "about " + grocery.Dollars(x.Cents) + " a pack"
 					}
 					return ""

@@ -72,35 +72,46 @@ func (p *Planner) shelves(ctx context.Context) (*shelves, error) {
 	return &shelves{p: p, shop: shop, api: api, known: known, until: time.Now().Add(shelfWait)}, nil
 }
 
-// find is what the shop has for a food. False: nothing, or it can't be asked.
-func (s *shelves) find(ctx context.Context, food, aisle string) (kroger.Product, bool) {
-	var x kroger.Product
-	food = grocery.Plain(food)
-	old, had := s.known[food]
-	if had && json.Unmarshal(old.Found, &x) != nil {
-		had = false
+// find is what the shop has for a food, the best buy for what is needed.
+// False: nothing that is surely it, or the shop can't be asked.
+func (s *shelves) find(ctx context.Context, food, aisle string, need grocery.Need) (kroger.Product, bool) {
+	names := grocery.Lookups(food)
+	if len(names) == 0 {
+		return kroger.Product{}, false
+	}
+	key := names[0].Term
+	var fitting []kroger.Product
+	old, had := s.known[key]
+	// Up to v0.5.0 this was one product, chosen less well: look again.
+	if had && json.Unmarshal(old.Found, &fitting) != nil {
+		had, fitting = false, nil
 	}
 	if had && time.Since(old.LookedAt) < priceLife || s.down {
-		return x, had && x.Name != ""
+		return grocery.Cheapest(need, fitting)
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.until)
 	defer cancel()
-	all, err := s.api.Search(ctx, s.shop.LocationID, food)
-	if err != nil {
-		s.down = true // one that fails won't be the last
-		s.p.Log.Warn("asking the shop for aisles and prices; going on without", "err", err)
-		return x, had && x.Name != ""
+	now := []kroger.Product{}
+	for _, n := range names {
+		all, err := s.api.Search(ctx, s.shop.LocationID, n.Term)
+		if err != nil {
+			s.down = true // one that fails won't be the last
+			s.p.Log.Warn("asking the shop for aisles and prices; going on without", "err", err)
+			return grocery.Cheapest(need, fitting)
+		}
+		if now = append(now, grocery.Fitting(n, aisle, all)...); len(now) > 0 {
+			break
+		}
 	}
-	x, _ = grocery.Pick(food, aisle, all)
-	b, err := json.Marshal(x)
+	b, err := json.Marshal(now)
 	if err == nil {
-		s.known[food] = store.ShelfFind{Found: b, LookedAt: time.Now()}
-		err = s.p.Store.SaveShelfFind(ctx, s.shop.LocationID, food, b)
+		s.known[key] = store.ShelfFind{Found: b, LookedAt: time.Now()}
+		err = s.p.Store.SaveShelfFind(ctx, s.shop.LocationID, key, b)
 	}
 	if err != nil {
 		s.p.Log.Warn("remembering what the shop has", "err", err)
 	}
-	return x, x.Name != ""
+	return grocery.Cheapest(need, now)
 }
 
 // shelve adds aisles and prices to a list and puts it in the order of a walk
@@ -115,7 +126,7 @@ func (p *Planner) shelve(ctx context.Context, items []grocery.Item) ([]grocery.I
 		if it.Food == "" {
 			continue
 		}
-		if x, ok := s.find(ctx, it.Food, it.Aisle); ok {
+		if x, ok := s.find(ctx, it.Food, it.Aisle, it.Need); ok {
 			var c int
 			items[i], c = it.OnShelf(x, s.shop.Name)
 			cents, priced = cents+c, priced+1
@@ -143,7 +154,7 @@ func (s *shelves) cost(ctx context.Context, j versionJob, r mealie.Recipe) int {
 		if it.Key == "check" || week[it.Key] {
 			continue
 		}
-		x, ok := s.find(ctx, it.Food, it.Aisle)
+		x, ok := s.find(ctx, it.Food, it.Aisle, it.Need)
 		if it.Food == "" || !ok {
 			return 0
 		}

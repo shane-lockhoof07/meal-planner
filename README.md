@@ -110,8 +110,9 @@ For leftovers, use a note instead of the recipe, or it's bought twice.
 **Aisles and prices** (optional, for Smith's and Kroger's other stores). With a key for
 [Kroger's API](https://developer.kroger.com), each item starts with its aisle at your store, the
 list is in the order of a walk through it, and the description says what it costs there, about.
-The product is a guess by name, so check that it's what you want; the total counts whole
-packs. Prices are looked up again after six days. When Kroger can't be asked, the list is
+The product is chosen by its name: the cheapest way to buy the amount, among those that surely
+are that food. Check that it's what you want. An item without a sure match gets no aisle or
+price, and isn't in the total, which counts whole packs. `--dry-run` shows each product. Prices are looked up again after six days. When Kroger can't be asked, the list is
 made without. Only the names of foods are sent.
 
 The page's button or `meal-planner groceries` does it now, for instance after changing the plan;

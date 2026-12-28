@@ -34,6 +34,7 @@ type Item struct {
 	Food  string // its name alone; "" = nothing to look for in a shop
 	Aisle string // by Mealie's label
 	Shelf string // where it is in the household's shop; "" = not known
+	Found string // what the shop has for it, and about what it costs
 	Need  Need
 }
 

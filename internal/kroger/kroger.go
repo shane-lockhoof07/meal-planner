@@ -190,7 +190,7 @@ func (c *Client) Search(ctx context.Context, store, food string) ([]Product, err
 			} `json:"items"`
 		} `json:"data"`
 	}
-	if err := c.get(ctx, "products", "/v1/products", url.Values{"filter.term": {term}, "filter.locationId": {store}, "filter.limit": {"30"}}, &r); err != nil {
+	if err := c.get(ctx, "products", "/v1/products", url.Values{"filter.term": {term}, "filter.locationId": {store}, "filter.limit": {"50"}}, &r); err != nil {
 		return nil, err
 	}
 	var out []Product
