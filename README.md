@@ -43,6 +43,17 @@ promise: what you plan or ask for comes first, and it takes recipes that have a 
 - What you put in the plan, or changed in it, stays. Only the planner's own untouched
   entries are replaced by a new draft.
 
+**Starting ahead.** Beans that soak for a night or meat that marinates can't wait until you
+start to cook. The planner reads that in a recipe's steps, first by their words and, with a
+model, again in the night after a recipe is added or changed. It counts back from when you
+eat (in the settings), through each wait and the cooking, to when to start; what would fall in the
+night is moved to 20:00 the evening before. The week's page shows it, everybody gets a notification at that moment,
+and it can go in a [Google calendar](docs/calendar.md). Swap the meal, and they go too. It can
+miss something or get it wrong: a meal's page has a link to correct its recipe, which then
+stays as you wrote it. A meal that would have to be started before you have been to the shop
+(Saturday at noon, a setting) is avoided; if one has to be started later on Saturday, the
+notification about the groceries says by when to shop.
+
 **Changing a week by asking.** With a model, the week's page has a box for requests such as
 "something quick on Tuesday, we're out of rice". The model searches your recipes and tries
 changes; one that breaks a rule (the day's minutes, a repeat, something to avoid, a weekly
@@ -126,6 +137,9 @@ Notifications go through [ntfy](https://ntfy.sh), by default its public server. 
 person gets a long random topic, stored encrypted. Only general words and counts are
 sent, never dish names or requests; those aren't logged either.
 
+Only with a Google calendar connected, what to start ahead is written there, with the names of the
+dishes. The planner can only reach calendars its own Google app made.
+
 ## Try it
 
 A demo with made-up recipes: no Mealie, no Vikunja, no model, nothing sent anywhere.
@@ -159,6 +173,7 @@ meal-planner password alex      # for the page
 meal-planner model-hub-token    # only with model-hub
 meal-planner kroger-key         # only for aisles and prices, see below
 meal-planner shop 45202         # the stores near a zip code; then: shop <its number>
+meal-planner google-key         # only for a Google calendar, see docs/calendar.md
 meal-planner plan               # optional: draft next week now
 meal-planner status
 ```

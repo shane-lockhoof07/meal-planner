@@ -77,9 +77,10 @@ type Handler struct {
 	changing, changeFailed map[string]bool
 	offers                 map[string]*offer
 	// By week: versions of recipes being written, and how the last run went.
-	writing      map[string]bool
-	writingEnded map[string]string
-	wg           sync.WaitGroup
+	writing        map[string]bool
+	writingEnded   map[string]string
+	calendarStates map[string]calendarState // sign-ins on their way through Google
+	wg             sync.WaitGroup
 }
 
 func New(st *store.Store, p *planner.Planner, log *slog.Logger) *Handler {
@@ -142,6 +143,12 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /version/{id}", h.auth(h.answerVersion))
 	m.HandleFunc("GET /week/{week}/{slot}", h.auth(h.choices))
 	m.HandleFunc("POST /week/{week}/{slot}", h.auth(h.swap))
+	m.HandleFunc("POST /calendar", h.auth(h.calendar))
+	m.HandleFunc("GET /calendar/connect", h.auth(h.connectCalendar))
+	m.HandleFunc("GET /calendar/callback", h.calendarCallback)
+	m.HandleFunc("GET /calendar/finish", h.auth(h.finishCalendar))
+	m.HandleFunc("GET /prep/{recipe}", h.auth(h.prep))
+	m.HandleFunc("POST /prep/{recipe}", h.auth(h.savePrep))
 	m.HandleFunc("POST /requests", h.auth(h.request))
 	m.HandleFunc("GET /settings", h.auth(h.settings))
 	m.HandleFunc("POST /settings", h.auth(h.saveSettings))
@@ -350,7 +357,10 @@ var notices = map[string]string{
 	"swapped": "Changed. If the groceries are listed already, update them below.", "asked": "Added to the requests.",
 	"version": "Saved as a recipe of its own, and planned. If the groceries are listed already, update them below.", "declined": "Left as it was.",
 	"saved": "Saved. It counts from the next plan on.", "password": "Password changed.",
-	"busy": "The planner is busy. Try again in a few minutes.",
+	"calendar": "Connected. What to start ahead is in the calendar within ten minutes.", "disconnected": "Disconnected. The events stay.",
+	"calendar-test": "There is a test event in the calendar, about three minutes from now.",
+	"prep":          "Saved. The reminders and the calendar follow within ten minutes.",
+	"busy":          "The planner is busy. Try again in a few minutes.",
 }
 
 func (h *Handler) week(w http.ResponseWriter, r *http.Request, s *session) {
@@ -497,7 +507,7 @@ func (h *Handler) choices(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	p := h.page(s, plan.Slots[i].Name())
 	p.Week, p.Slot, p.Error = d.Format(dateOnly), plan.Slots[i].Key, problems[r.URL.Query().Get("e")]
-	all, err := h.Planner.Choices(r.Context(), p.Week, p.Slot)
+	all, now, err := h.Planner.Choices(r.Context(), p.Week, p.Slot)
 	if err != nil {
 		h.Log.Error("listing choices", "err", err)
 		p.Error = "The recipes can't be read from Mealie right now."
@@ -506,6 +516,9 @@ func (h *Handler) choices(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	n := min(bestShown, len(all))
 	p.Best, p.Rest = all[:n], all[n:]
+	if now != nil {
+		p.PrepOf, p.PrepName = now.ID, now.Name
+	}
 	p.CanChange = !h.ended(d) && h.Planner.CanChange(r.Context())
 	h.render(w, http.StatusOK, "choices", p)
 }
@@ -562,6 +575,12 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request, s *session) {
 		h.Log.Error("reading settings", "err", err)
 		p.Error = "The settings can't be read right now."
 	}
+	if p.Calendar, err = h.Planner.CalendarStatus(r.Context()); err != nil {
+		h.Log.Error("reading the calendar's status", "err", err)
+	}
+	if x := calendarProblems[r.URL.Query().Get("e")]; x != "" {
+		p.Error = x
+	}
 	h.render(w, http.StatusOK, "settings", p)
 }
 
@@ -579,7 +598,8 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *sessio
 		Targets: strings.TrimSpace(f.Get("targets")), Prefer: strings.TrimSpace(f.Get("prefer")), Avoid: strings.TrimSpace(f.Get("avoid")),
 		Note: strings.TrimSpace(f.Get("note")), MaxSuggestions: num("max_suggestions"), Feeds: strings.Join(strings.Fields(f.Get("feeds")), "\n"),
 		NeverBuy: strings.TrimSpace(f.Get("never_buy")), FewerItems: num("fewer_items"),
-		Versions: f.Get("versions") != "", KeepOut: strings.TrimSpace(f.Get("keep_out"))}
+		Versions: f.Get("versions") != "", KeepOut: strings.TrimSpace(f.Get("keep_out")),
+		LunchAt: strings.TrimSpace(f.Get("lunch_at")), DinnerAt: strings.TrimSpace(f.Get("dinner_at")), ShopBy: strings.TrimSpace(f.Get("shop_by"))}
 	if bad == nil {
 		bad = st.Check()
 	}

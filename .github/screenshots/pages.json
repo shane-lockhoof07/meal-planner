@@ -18,6 +18,7 @@
     {"name": "week", "route": "/", "files": ["internal/planner/view.go"], "wide": true},
     {"name": "choices", "route": "/", "files": ["internal/planner/view.go"], "click": "css=a[href$=\"/tue-dinner\"]", "wide": true},
     {"name": "version", "route": "/version/1", "files": ["internal/web/versions.go", "internal/planner/versions.go"], "wide": true},
+    {"name": "start-ahead", "route": "/prep/lemon-chicken-and-farro", "files": ["internal/web/prep.go", "internal/planner/prep.go"]},
     {"name": "settings", "route": "/settings"},
     {"name": "sign-in", "route": "/login"}
   ]

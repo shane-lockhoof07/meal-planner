@@ -80,6 +80,8 @@ const usage = `meal-planner <command>
                          hidden), for aisles and prices at Smith's and Kroger's other stores
   shop [zip or number]   the stores near a zip code; with a store's number, use that one;
                          "off" stops looking things up
+  google-key             save the client ID and secret of a Google OAuth client (asked for, hidden),
+                         to put what to start ahead in a Google calendar
   requests               list the open requests
   plan [YYYY-MM-DD]      draft next week's plan now, or that of the week starting
                          on that Sunday; --no-model plans by the rules alone
@@ -123,7 +125,7 @@ func main() {
 func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error {
 	commands := map[string]func(context.Context, *planner.Planner, []string) error{
 		"serve": serve, "vikunja-token": vikunjaToken, "mealie-token": mealieToken, "model-hub-token": modelHubToken,
-		"kroger-key": krogerKey, "shop": shop,
+		"kroger-key": krogerKey, "shop": shop, "google-key": googleKey,
 		"plan": makePlan, "password": password, "ha-token": readerToken,
 		"requests": requests, "groceries": groceries, "person-add": personAdd,
 		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status,
@@ -259,6 +261,7 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 	go func() { errc <- srv.ListenAndServe() }()
 	if !site.Demo { // the demo's weeks are planned already
 		go p.Run(ctx, time.Minute)
+		go p.RunPrep(ctx, time.Minute)
 	}
 	select {
 	case err := <-errc:
@@ -415,6 +418,25 @@ func shop(ctx context.Context, p *planner.Planner, args []string) error {
 		return err
 	}
 	fmt.Printf("Saved: %s, %s. See what it finds: meal-planner groceries --dry-run\n", s.Name, s.Address)
+	return nil
+}
+
+func googleKey(ctx context.Context, p *planner.Planner, _ []string) error {
+	key, err := readHidden("Google client ID, a space, then the client secret: ")
+	if err != nil {
+		return err
+	}
+	parts := strings.Fields(key)
+	if len(parts) != 2 || !strings.HasSuffix(parts[0], ".apps.googleusercontent.com") {
+		return errors.New("enter both on one line, with a space between them; the ID ends in .apps.googleusercontent.com")
+	}
+	if p.WebLink == "" {
+		return errors.New("set MEALS_WEB_LINK first: Google sends the browser back there")
+	}
+	if err := p.SetGoogleApp(ctx, parts[0], parts[1]); err != nil {
+		return err
+	}
+	fmt.Printf("Saved. Allow this redirect address in that Google client:\n  %s\nThen connect the calendar on the page, under Settings.\n", p.CalendarCallback())
 	return nil
 }
 
@@ -667,6 +689,16 @@ func status(ctx context.Context, p *planner.Planner, _ []string) error {
 		fmt.Printf("aisles, prices  %s\n", x.Name)
 	} else {
 		fmt.Println("aisles, prices  off: run `meal-planner kroger-key`, then `meal-planner shop <zip code>`")
+	}
+	switch c, err := p.CalendarStatus(ctx); {
+	case err != nil:
+		fmt.Printf("calendar        %v\n", err)
+	case !c.Offered:
+		fmt.Println("calendar        off: run `meal-planner google-key`")
+	case !c.Connected || c.SignedOut:
+		fmt.Println("calendar        not connected: do it on the page, under Settings")
+	default:
+		fmt.Println("calendar        connected by " + c.By)
 	}
 	fmt.Println()
 	return people(ctx, p, nil)

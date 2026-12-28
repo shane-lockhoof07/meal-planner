@@ -16,18 +16,19 @@ import (
 
 // Meal is one line of the week, for people to read.
 type Meal struct {
-	Slot      string    `json:"-"` // "" = not a meal to cook
-	Kind      string    `json:"kind"`
-	Name      string    `json:"name"`
-	RecipeID  string    `json:"-"`
-	Slug      string    `json:"-"`
-	Minutes   int       `json:"minutes,omitempty"`
-	Servings  string    `json:"-"`
-	Why       string    `json:"-"`
-	New       bool      `json:"new,omitempty"`
-	Changed   bool      `json:"-"` // a person planned or changed it
-	OverLimit bool      `json:"-"`
-	Versions  []Offered `json:"-"` // waiting for an answer
+	Slot      string     `json:"-"` // "" = not a meal to cook
+	Kind      string     `json:"kind"`
+	Name      string     `json:"name"`
+	RecipeID  string     `json:"-"`
+	Slug      string     `json:"-"`
+	Minutes   int        `json:"minutes,omitempty"`
+	Servings  string     `json:"-"`
+	Why       string     `json:"-"`
+	New       bool       `json:"new,omitempty"`
+	Changed   bool       `json:"-"` // a person planned or changed it
+	OverLimit bool       `json:"-"`
+	Versions  []Offered  `json:"-"` // waiting for an answer
+	Ahead     []PrepTask `json:"-"` // what to start before the cooking
 }
 
 // Offered is a version of a meal's recipe to look at.
@@ -51,8 +52,9 @@ type WeekView struct {
 	Draft    *store.Draft
 	Unparsed []string // planned recipes whose ingredients can't be added up
 	Recipes  int
-	ToBuy    int // different foods on the grocery list, about
-	Offered  int // versions of recipes to look at
+	ToBuy    int    // different foods on the grocery list, about
+	Offered  int    // versions of recipes to look at
+	ShopBy   string // "Sat 4:10 PM", when something has to be started before the week begins
 }
 
 // View reads a week for the web page.
@@ -87,6 +89,10 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 		}
 	}
 	meals := map[int]planMeal{}
+	tasks := w.tasks(now, time.Local)
+	if t := shopBefore(tasks, start); t != nil {
+		v.ShopBy = t.When()
+	}
 	listed := map[string]bool{}
 	for i, s := range plan.Slots {
 		m := &Meal{Slot: s.Key, Kind: "open", Name: "Nothing planned"}
@@ -103,6 +109,11 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 			m.Kind, m.Name, m.RecipeID, m.Slug, m.Minutes, m.New = "recipe", r.Name, r.ID, r.Slug, r.Minutes, r.Suggested
 			meals[i] = planMeal{r.ID, e.RecipeScale}
 			m.Versions = offered[r.ID]
+			for _, t := range tasks {
+				if strings.HasPrefix(t.Key, s.Key+":") {
+					m.Ahead = append(m.Ahead, t)
+				}
+			}
 			v.Offered += len(m.Versions)
 			delete(offered, r.ID) // once, if the recipe comes twice
 			limit := 0
@@ -180,21 +191,23 @@ type Choice struct {
 	New      bool
 	DaysAgo  int
 	InWeek   bool
+	Ahead    string // "Sat 4:10 PM", when it has to be started ahead
 }
 
-// Choices ranks every main course for one slot, the best first.
-func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, error) {
+// Choices ranks every main course for one slot, the best first, and says what
+// is planned there now (nil = nothing to cook).
+func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, *plan.Recipe, error) {
 	i := plan.SlotIndex(slot)
 	if i < 0 {
-		return nil, fmt.Errorf("no such meal: %q", slot)
+		return nil, nil, fmt.Errorf("no such meal: %q", slot)
 	}
 	w, err := p.readWeek(ctx, start)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	now, err := p.planned(ctx, w)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	fixed := map[int]*plan.Recipe{}
 	inWeek := map[string]bool{}
@@ -220,9 +233,13 @@ func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, er
 				about = append(about, t)
 			}
 		}
-		out = append(out, Choice{ID: x.ID, Name: x.Name, Minutes: x.Minutes, About: strings.Join(about, ", "), New: x.Suggested, DaysAgo: x.DaysAgo, InWeek: inWeek[x.ID]})
+		ahead := ""
+		if at := x.PrepStarts(w.settings, plan.Slots[i]); len(at) > 0 {
+			ahead = plan.LocalTime(w.day, at[0], time.Local).Format("Mon 3:04 PM")
+		}
+		out = append(out, Choice{Ahead: ahead, ID: x.ID, Name: x.Name, Minutes: x.Minutes, About: strings.Join(about, ", "), New: x.Suggested, DaysAgo: x.DaysAgo, InWeek: inWeek[x.ID]})
 	}
-	return out, nil
+	return out, now[i], nil
 }
 
 // SetMeal puts a recipe in a slot, or clears it ("" with a title such as
@@ -407,18 +424,27 @@ func (p *Planner) AddRequest(ctx context.Context, text string) error {
 
 // Today is what another system may show: names of meals, nothing else.
 type Today struct {
-	Dinner    string   `json:"dinner"`
-	Lunch     string   `json:"lunch"`
-	Tomorrow  string   `json:"tomorrow_dinner"`
-	Minutes   int      `json:"dinner_minutes"`
-	CookAhead []string `json:"cook_ahead"`
-	Groceries int      `json:"groceries_open"`
-	Week      []Day    `json:"week"`
-	NextReady bool     `json:"next_week_planned"`
+	Dinner    string    `json:"dinner"`
+	Lunch     string    `json:"lunch"`
+	Tomorrow  string    `json:"tomorrow_dinner"`
+	Minutes   int       `json:"dinner_minutes"`
+	CookAhead []string  `json:"cook_ahead"`
+	Groceries int       `json:"groceries_open"`
+	Week      []Day     `json:"week"`
+	NextReady bool      `json:"next_week_planned"`
+	Prep      []ToStart `json:"prep"` // in the next two days
+}
+
+// ToStart is something to do ahead of a meal.
+type ToStart struct {
+	What string    `json:"what"`
+	At   time.Time `json:"at"`
+	Meal string    `json:"meal"`
+	Dish string    `json:"dish"`
 }
 
 func (p *Planner) Today(ctx context.Context, now time.Time) (Today, error) {
-	t := Today{Dinner: "Nothing planned", Lunch: "Nothing planned", Tomorrow: "Nothing planned", CookAhead: []string{}}
+	t := Today{Dinner: "Nothing planned", Lunch: "Nothing planned", Tomorrow: "Nothing planned", CookAhead: []string{}, Prep: []ToStart{}}
 	this, next := schedule.ThisWeek(now), schedule.Week(now)
 	v, err := p.View(ctx, this)
 	if err != nil {
@@ -443,6 +469,19 @@ func (p *Planner) Today(ctx context.Context, now time.Time) (Today, error) {
 	if err != nil {
 		return t, err
 	}
+	for _, day := range slices.Concat(v.Days, n.Days) {
+		for _, m := range []*Meal{day.Lunch, day.Dinner} {
+			if m == nil {
+				continue
+			}
+			for _, x := range m.Ahead {
+				if x.Start.After(now.Add(-prepLate)) && x.Start.Before(now.Add(48*time.Hour)) {
+					t.Prep = append(t.Prep, ToStart{x.What, x.Start, x.Meal, x.Dish})
+				}
+			}
+		}
+	}
+	slices.SortStableFunc(t.Prep, func(a, b ToStart) int { return a.At.Compare(b.At) })
 	for _, x := range n.Days {
 		t.NextReady = t.NextReady || (x.Dinner != nil && x.Dinner.Kind == "recipe")
 	}
