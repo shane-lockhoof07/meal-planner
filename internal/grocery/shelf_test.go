@@ -155,6 +155,22 @@ func TestCost(t *testing.T) {
 	}
 }
 
+func TestOnShelf(t *testing.T) {
+	for _, c := range []struct{ food, title, aisle, product, want string }{
+		{"coconut milk", "Coconut milk, 3 cups", "Aisle 5", "Simple Truth Organic® Unsweetened Coconut Milk", "Aisle 5 · Coconut milk, 3 cups · Simple Truth Organic Unsweetened Coconut Milk"},
+		{"garlic", "Garlic, 9 cloves", "Produce table 3", "Garlic", "Produce · Garlic, 9 cloves"},
+		{"lime", "Limes, 2", "Produce table 2", "Fresh Small Limes - Each", "Produce · Limes, 2 · Fresh Small Limes"},
+		{"corn", "Corn, 1 can", "", "Kroger Whole Kernel Corn - 15.25oz can", "Corn, 1 can · Kroger Whole Kernel Corn"},
+	} {
+		p := product(c.product, "1 ct", 99)
+		p.Aisle = c.aisle
+		it, _ := Item{Food: c.food, Title: c.title, HTML: "<p>x</p>"}.OnShelf(p)
+		if it.Title != c.want || it.HTML != "<p>x</p>" || !strings.HasPrefix(it.Found, "About $0.99: ") {
+			t.Errorf("%q %q %q", it.Title, it.HTML, it.Found)
+		}
+	}
+}
+
 func TestWalk(t *testing.T) {
 	items := []Item{{Title: "check"}, {Title: "butter", Food: "butter", Shelf: "Dairy"}, {Title: "milk", Food: "milk", Aisle: "dairy products", Shelf: "Dairy"}, {Title: "rice", Food: "rice", Aisle: "grains", Shelf: "Aisle 12"},
 		{Title: "beans", Food: "beans", Aisle: "canned goods", Shelf: "Aisle 4"}, {Title: "kale", Food: "kale", Aisle: "produce", Shelf: "Produce"}}

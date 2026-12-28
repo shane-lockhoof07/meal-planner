@@ -2,7 +2,6 @@ package grocery
 
 import (
 	"fmt"
-	"html"
 	"math"
 	"regexp"
 	"slices"
@@ -300,22 +299,39 @@ func Cost(n Need, p kroger.Product) (cents, packs int) {
 // Dollars writes cents as people do.
 func Dollars(cents int) string { return fmt.Sprintf("$%d.%02d", cents/100, cents%100) }
 
-// OnShelf adds to an item where it is and about what it costs.
-func (it Item) OnShelf(p kroger.Product, shop string) (Item, int) {
+// OnShelf adds to an item where it is and which product to take. What it
+// costs is for whoever plans, not for the list.
+func (it Item) OnShelf(p kroger.Product) (Item, int) {
 	cents, packs := Cost(it.Need, p)
-	about := "About " + Dollars(cents) + " at " + shop + ": " + p.Name
+	it.Shelf, it.Found = p.Aisle, "About "+Dollars(cents)+": "+p.Name
 	if p.Size != "" {
-		about += ", " + p.Size
+		it.Found += ", " + p.Size
 	}
 	if packs > 1 {
-		about += fmt.Sprintf(" (%d of them)", packs)
+		it.Found += fmt.Sprintf(" (%d of them)", packs)
 	}
-	it.Shelf, it.Found = p.Aisle, about
-	if p.Aisle != "" {
-		it.Title = p.Aisle + " · " + it.Title
+	if at := tableNumber.ReplaceAllString(p.Aisle, ""); at != "" {
+		it.Title = at + " · " + it.Title
 	}
-	it.HTML += "<p>" + html.EscapeString(about) + "</p>"
+	if name := productName(p.Name); !strings.EqualFold(name, it.Food) {
+		it.Title += " · " + name
+	}
 	return it, cents
+}
+
+var (
+	// "Produce table 3" is where the vegetables are.
+	tableNumber = regexp.MustCompile(`(?i) table \d+$`)
+	packSize    = regexp.MustCompile(`(?i)[\s,-]+(\d[\d./]*\s*(fl\.? ?oz\.?|oz|ounces?|lbs?|ct|g|ml|l)\b.*|each)$`)
+)
+
+// productName is a product's name without marks and its size.
+func productName(s string) string {
+	s = strings.Join(strings.Fields(strings.NewReplacer("®", "", "™", "").Replace(s)), " ")
+	if short := packSize.ReplaceAllString(s, ""); short != "" {
+		s = short
+	}
+	return s
 }
 
 var aisleNumber = regexp.MustCompile(`(?i)^aisle (\d+)$`)
