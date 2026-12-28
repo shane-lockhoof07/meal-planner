@@ -37,6 +37,11 @@ type page struct {
 	PrepName     string
 	Calendar     planner.CalendarView
 	Cook         *cookPage
+
+	Query  string
+	Cards  []planner.RecipeCard
+	Recipe *planner.RecipeView
+	Text   *planner.RecipeText
 }
 
 func (h *Handler) page(s *session, title string) page {
@@ -67,7 +72,8 @@ type slotView struct {
 
 var pages = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML, "prep": prepHTML, "cook": cookHTML} {
+	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML, "prep": prepHTML, "cook": cookHTML,
+		"recipes": recipesHTML, "recipe": recipeHTML, "edit": editHTML} {
 		out[name] = template.Must(template.Must(template.New(name).Funcs(funcs).Parse(layoutHTML)).Parse(body))
 	}
 	return out
@@ -121,6 +127,7 @@ const layoutHTML = `<!DOCTYPE html>
   <nav>
     <a href="/">Plan</a>
     <a href="/cook">Cook</a>
+    <a href="/recipes">Recipes</a>
     <a href="/settings">Settings</a>
     <form method="post" action="/logout" class="inline">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -161,7 +168,7 @@ const weekHTML = `{{define "body"}}
 
 {{with .View}}
 {{if eq .Recipes 0}}
-<section><h2>No recipes yet</h2><p>Add some main courses in Mealie; about nine fill a week without repeats.</p></section>
+<section><h2>No recipes yet</h2><p><a href="/recipes">Add some main courses</a>; about nine fill a week without repeats.</p></section>
 {{end}}
 {{if and .ShopBy (lt .Today .Week)}}<p class="notice">Shop before {{.ShopBy}}: a meal has to be started then.</p>{{end}}
 <div class="days">
@@ -172,7 +179,7 @@ const weekHTML = `{{define "body"}}
   {{range slots .}}{{$label := .Label}}{{with .Meal}}
   <div class="meal {{.Kind}}">
     <div class="what"><span class="label">{{$label}}</span>
-      {{if and .Slug $p.MealieLink}}<a class="name" href="{{recipe $p.MealieLink .Slug}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}
+      {{if .RecipeID}}<a class="name" href="/recipe/{{.RecipeID}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}
       {{if .New}}<span class="tag">New</span>{{end}}
       {{if and .RecipeID .Slot}}<a class="change" href="/cook/{{.Date}}/{{.Meal}}">Cook</a>{{end}}
       {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
@@ -390,7 +397,7 @@ const cookHTML = `{{define "body"}}
 {{if .Swaps}}<div class="offer"><p><b>Changed for this time only</b></p>
 <ul>{{range .Swaps}}<li>{{.Say}}</li>{{end}}</ul>
 <div class="row"><form method="post" action="{{$.Cook.Here}}" data-live>{{template "cookform" $}}<button class="second small" name="do" value="undo">Undo the last change</button></form></div>
-{{if .SavedID}}<p>Saved as “{{.SavedName}}”.</p>
+{{if .SavedID}}<p>Saved as <a href="/recipe/{{.SavedID}}">{{.SavedName}}</a>.</p>
 {{else}}<details><summary>Save as my version</summary><form method="post" action="{{$.Cook.Here}}" data-live class="ask">{{template "cookform" $}}
 <label>Its name <input name="name" maxlength="120" value="{{.SaveAs}}" required></label><button class="small" name="do" value="save">Save</button></form>
 <p class="hint">It becomes a recipe of its own beside this one, which stays as it is.</p></details>{{end}}
@@ -447,6 +454,75 @@ const cookHTML = `{{define "body"}}
 {{end}}
 {{end}}
 {{define "cookform"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="recipe" value="{{.Cook.RecipeID}}"><input type="hidden" name="step" value="0">{{end}}`
+
+const recipesHTML = `{{define "body"}}
+<h1>Recipes</h1>
+<form method="get" action="/recipes" class="ask" role="search">
+  <label>Name, ingredient or tag <input type="search" name="q" value="{{.Query}}" maxlength="100" enterkeyhint="search"></label>
+  <button>Search</button>
+</form>
+{{if .Query}}<p class="hint">{{len .Cards}} found. <a href="/recipes">Show all</a></p>{{end}}
+<ul class="cards">
+{{range .Cards}}<li><a href="/recipe/{{.ID}}">{{if .Image}}<img src="/picture/{{.ID}}?v={{.Image}}" alt="" loading="lazy" width="320" height="200">{{else}}<span class="noimg" aria-hidden="true">🍽</span>{{end}}
+<b>{{.Name}}</b><span class="hint">{{if .Minutes}}{{.Minutes}} min{{end}}{{if .New}} <span class="tag">New</span>{{end}}</span></a></li>
+{{end}}</ul>
+{{if and (not .Cards) (not .Error)}}<p>{{if .Query}}Nothing has all of those words.{{else}}There are no recipes yet.{{end}}</p>{{end}}
+<section>
+<h2>Add a recipe from the web</h2>
+<form method="post" action="/recipes" class="ask"><input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>The page's address <input type="url" name="url" maxlength="2000" required placeholder="https://"></label>
+  <button class="second">Add it</button>
+</form>
+<p class="hint">It takes up to a minute. Mealie reads the page, and the planner can plan it from then on.</p>
+</section>
+{{end}}`
+
+const recipeHTML = `{{define "body"}}
+{{$p := .}}
+<p><a href="/recipes">← All recipes</a></p>
+{{with .Recipe}}
+{{if .Image}}<img class="hero" src="/picture/{{.ID}}?v={{.Image}}&amp;large=1" alt="">{{end}}
+<h1>{{.Name}}</h1>
+<p class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .Servings}}<span>serves {{.Servings}}</span>{{end}}{{range .Facts}}<span>{{.}}</span>{{end}}{{if .Facts}}<span>per serving</span>{{end}}</p>
+<section class="row">
+<form method="post" action="/cook/recipe/{{.ID}}" class="row"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="do" value="serves">
+<label>Cook it now, for <input type="number" name="serves" min="1" max="50" value="{{$p.Settings.Servings}}" required></label><button>Cook</button></form>
+{{if .Main}}<form method="post" action="/recipe/{{.ID}}" class="row"><input type="hidden" name="csrf" value="{{$p.CSRF}}">
+<label>Plan it for <select name="when" required><option value="">Choose a meal</option>{{range .Plan}}<option value="{{.Week}}/{{.Slot}}">{{.Label}}</option>{{end}}</select></label><button class="second">Plan it</button></form>{{end}}
+</section>
+<div class="sides">
+<section><h2>Ingredients</h2><ul>{{range .Lines}}{{if .Title}}<li class="heading"><b>{{.Title}}</b></li>{{end}}<li>{{.Text}}</li>{{end}}</ul></section>
+<section><h2>Steps</h2><ol>{{range .Steps}}<li>{{if .Title}}<b>{{.Title}}</b><br>{{end}}{{.Text}}</li>{{end}}</ol></section>
+</div>
+{{if .Notes}}<section><h2>Notes</h2>{{range .Notes}}<p>{{if .Title}}<b>{{.Title}}</b> {{end}}{{.Text}}</p>{{end}}</section>{{end}}
+{{if .About}}<section><h2>About</h2><p>{{.About}}</p></section>{{end}}
+<section>
+<h2>Change it</h2>
+<p><a href="/recipe/{{.ID}}/edit">Edit the recipe</a> · <a href="/prep/{{.ID}}">What to start ahead</a>{{if .Source}} · <a href="{{.Source}}" target="_blank" rel="noopener noreferrer">Where it's from</a>{{end}}{{if $p.MealieLink}} · <a href="{{recipe $p.MealieLink .Slug}}" target="_blank" rel="noopener noreferrer">Open in Mealie</a>{{end}}</p>
+{{if .CanUndo}}<form method="post" action="/recipe/{{.ID}}/edit"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button class="second small" name="undo" value="yes">Undo the last edit</button></form>{{end}}
+</section>
+{{end}}
+{{end}}`
+
+const editHTML = `{{define "body"}}
+{{with .Text}}
+<p><a href="/recipe/{{.ID}}">← Back to the recipe</a></p>
+<h1>Edit {{.Name}}</h1>
+<p>This changes the recipe for good, for everyone. To change it for one evening only, ask while you cook.</p>
+<form method="post" action="/recipe/{{.ID}}/edit">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="rev" value="{{.Rev}}">
+<section>
+<label>Name <input name="name" maxlength="200" value="{{.Name}}" required></label>
+<div class="row"><label>Serves <input name="servings" inputmode="decimal" value="{{.Servings}}"></label>
+<label>Minutes in all <input name="minutes" type="number" min="1" max="5000" value="{{.Minutes}}"></label></div>
+<label>Ingredients, one on each line <textarea name="ingredients" rows="14" required>{{.Ingredients}}</textarea></label>
+<p class="hint">Write one as in a cookbook: "2 cups red lentils, rinsed". Mealie reads the amount and the food from the lines you change. A line that starts with # is a heading.</p>
+<label>Steps, with an empty line between them <textarea name="steps" rows="18" required>{{.Steps}}</textarea></label>
+</section>
+<button>Save for good</button>
+</form>
+{{end}}
+{{end}}`
 
 const settingsHTML = `{{define "body"}}
 {{with .Settings}}
@@ -573,6 +649,12 @@ label.check { display: flex; gap: .5rem; align-items: baseline; } label.check in
 .notice { border-color: var(--accent); } .error { border-color: var(--bad); color: var(--bad); }
 .hint { color: var(--dim); font-size: .88rem; }
 code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }
+.cards { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(46%, 11rem), 1fr)); }
+.cards a { display: block; height: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; color: var(--fg); text-decoration: none; }
+.cards img, .cards .noimg { display: block; width: 100%; height: auto; aspect-ratio: 8/5; object-fit: cover; background: var(--line); } .cards .noimg { text-align: center; font-size: 2.5rem; padding-top: 12%; }
+.cards b, .cards a > .hint { display: block; padding: .5rem .7rem 0; line-height: 1.25; } .cards a > .hint { padding: .1rem .7rem .6rem; }
+.hero { display: block; width: 100%; max-height: 20rem; object-fit: cover; border-radius: 12px; } section.row { justify-content: space-between; } section.row form { flex: 1 1 18rem; }
+.sides .heading { list-style: none; margin: .5rem 0 0 -1.2rem; } .sides ol li { padding: .35rem 0; }
 [hidden] { display: none !important; }
 .cooking > header { display: none; } .cooking main { max-width: 44rem; padding-bottom: 7rem; }
 .cookhead { display: flex; gap: .8rem; align-items: center; } .cookhead h1, .cookhead p { margin: 0; }
