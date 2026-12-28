@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"meal-planner/internal/mealie"
 )
 
 func TestRecipePages(t *testing.T) {
@@ -39,8 +41,10 @@ func TestRecipePages(t *testing.T) {
 func TestPictures(t *testing.T) {
 	s := setup(t)
 	out := &browser{s: s}
-	k := s.h.Planner.Keys.Sign(PictureContext, "a")
-	for path, want := range map[string]int{"/picture/a": http.StatusSeeOther, "/picture/a?k=" + k: http.StatusOK, "/picture/b?k=" + k: http.StatusSeeOther, "/picture/a?k=x": http.StatusSeeOther} {
+	link := s.h.Planner.PicturePath(mealie.Recipe{ID: "a", Image: "1"}, false)
+	u, _ := url.Parse(link)
+	k := u.Query().Get("k")
+	for path, want := range map[string]int{"/picture/a": http.StatusSeeOther, link: http.StatusOK, "/picture/b?k=" + k: http.StatusSeeOther, "/picture/a?k=x": http.StatusSeeOther} {
 		if code, _, _ := out.do("GET", path, nil); code != want {
 			t.Errorf("%s: %d", path, code)
 		}

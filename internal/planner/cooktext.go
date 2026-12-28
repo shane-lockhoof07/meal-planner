@@ -252,3 +252,14 @@ func usedIn(step string, foods []string) []int {
 	}
 	return out
 }
+
+// plainLines is a note as text that keeps its lines.
+func plainLines(s string) string {
+	var out []string
+	for _, l := range strings.Split(paragraph.ReplaceAllString(s, "\n"), "\n") {
+		if l = plain(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
+}

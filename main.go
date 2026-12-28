@@ -95,7 +95,7 @@ const usage = `meal-planner <command>
   ntfy-off <name>        stop a person's notifications
   ntfy-test <name>       send the request prompt to one person now
   password <name>        set a person's password for the page (asked for, hidden)
-  ha-token [name]        make a read-only token for /api/today; shown once
+  ha-token [name]        make a read-only token for /api/today, /api/week and /api/recipe; shown once
   status                 what is set up, and when the next step is
 `
 
@@ -529,7 +529,7 @@ func readerToken(ctx context.Context, p *planner.Planner, args []string) error {
 		return err
 	}
 	fmt.Printf("Token for %q, shown only now (an earlier one no longer works):\n\n  %s\n\n"+
-		"It can only read the plan: GET /api/today with the header  Authorization: Bearer <token>\n", name, token)
+		"It can only read the plan and its recipes: GET /api/today with the header  Authorization: Bearer <token>\n", name, token)
 	return nil
 }
 

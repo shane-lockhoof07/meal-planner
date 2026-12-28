@@ -83,6 +83,40 @@ content: |
   {{ states('sensor.groceries_open') }} groceries open
 ```
 
+## The whole week, with pictures
+
+A card with code of its own (such as a button-card template) can show the week the way the
+planner has it, and open recipes. In `configuration.yaml`, with the same token:
+
+```yaml
+rest_command:
+  meal_planner_week:
+    url: "http://HOST:PORT/api/week?date={{ date | default('') | urlencode }}"
+    timeout: 60
+    headers:
+      Authorization: !secret meal_planner_auth
+  meal_planner_recipe:
+    url: "http://HOST:PORT/api/recipe/{{ recipe | urlencode }}?date={{ date | default('') | urlencode }}&meal={{ meal | default('') | urlencode }}"
+    timeout: 60
+    headers:
+      Authorization: !secret meal_planner_auth
+```
+
+If there is a `rest_command:` already, add the two to it: a second one replaces the first. Then
+Developer tools, YAML, reload "RESTful commands". Both answer with JSON when they're called with
+a response, `callWS({type: 'call_service', domain: 'rest_command', service: 'meal_planner_week',
+service_data: {date: '2026-01-04'}, return_response: true})`: `response.content` has it.
+
+- The week is the one, Sunday to Saturday, that `date` is in; without a date, this one. Each of
+  `meals` has its `date`, `type` and `name`, and as far as they apply `recipe_id`, `minutes`,
+  `serves`, `facts` (per serving), `ahead` (what to start before, and when), `swaps` (for this
+  time only), `from` (the dinner that leftovers are of), `picture`, `picture_large` and `cook`.
+- A recipe has its `ingredients`, `steps` and `notes`. With the `date` and `meal` (`lunch` or
+  `dinner`) of a planned meal, the amounts and swaps are that meal's.
+- `picture` and `cook` are paths. Put `http://HOST:PORT` before a picture's: it carries a proof,
+  so it shows without signing in. Put the address where you sign in before `cook`'s: it opens the
+  meal step by step.
+
 The token can only read. It travels in the clear over plain `http`, so use that on your own
 network only. The grocery list itself can be shown with Vikunja's CalDAV and Home
 Assistant's CalDAV integration.

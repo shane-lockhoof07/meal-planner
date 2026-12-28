@@ -93,7 +93,8 @@ person a password with `meal-planner password <name>`. Signing in needs HTTPS, f
 Tailscale Serve; don't put it on the public internet.
 
 For Home Assistant and the like, `GET /api/today` gives the week, tonight's dinner and the
-number of open groceries, with a read-only token: see [docs/home-assistant.md](docs/home-assistant.md).
+number of open groceries, with a read-only token; `GET /api/week` and `GET /api/recipe/{id}` give
+what a dashboard needs to show the week with its pictures: see [docs/home-assistant.md](docs/home-assistant.md).
 
 ## Cooking
 
