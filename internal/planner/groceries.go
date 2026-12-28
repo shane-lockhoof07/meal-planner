@@ -100,6 +100,39 @@ func (p *Planner) GroceryList(ctx context.Context, week string) (items []grocery
 	return p.shelve(ctx, items)
 }
 
+// CopyGroceries writes a week's list to another project, to look at. It keeps
+// no record of it: the household's own list, and what is ticked there, stays
+// as it is. Only into an empty project, so it can't end up among other tasks.
+func (p *Planner) CopyGroceries(ctx context.Context, week, title string) (int, error) {
+	ctx = vikunja.WaitOutLimits(ctx)
+	token, to, err := p.project(ctx, title)
+	if err != nil {
+		return 0, err
+	}
+	for _, own := range []string{p.GroceriesProject, p.RequestsProject} {
+		if strings.EqualFold(strings.TrimSpace(to.Title), own) {
+			return 0, fmt.Errorf("%q is the household's own list: copy to another project", to.Title)
+		}
+	}
+	tasks, err := p.Vikunja.OpenTasks(ctx, token, to.ID)
+	if err != nil {
+		return 0, err
+	}
+	if len(tasks) > 0 {
+		return 0, fmt.Errorf("%q has %d open task(s): copy to an empty project", to.Title, len(tasks))
+	}
+	items, _, _, err := p.GroceryList(ctx, week)
+	if err != nil {
+		return 0, err
+	}
+	for n, it := range items {
+		if _, err := p.Vikunja.CreateTaskFields(ctx, token, to.ID, map[string]any{"title": it.Title, "description": it.HTML, "position": place(n)}); err != nil {
+			return n, fmt.Errorf("after %d of %d items: %w", n, len(items), err)
+		}
+	}
+	return len(items), nil
+}
+
 // splitRecipe reads a recipe, after having Mealie split any ingredient lines
 // it only has as text: those can't be added up. Without that, it's still a list.
 func (p *Planner) splitRecipe(ctx context.Context, token, id string) (mealie.Recipe, error) {

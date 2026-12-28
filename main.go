@@ -84,7 +84,9 @@ const usage = `meal-planner <command>
   plan [YYYY-MM-DD]      draft next week's plan now, or that of the week starting
                          on that Sunday; --no-model plans by the rules alone
   groceries [YYYY-MM-DD] make or update next week's grocery list now, or that of
-                         the week starting on that Sunday; --dry-run only shows it
+                         the week starting on that Sunday; --dry-run only shows it, and
+                         --copy-to "Project" writes it to an empty Vikunja project
+                         to look at, apart from the household's list
   person-add <name>      someone who gets the notifications
   people                 who gets them
   ntfy-topic <name>      make a new private topic; shown once, to subscribe to
@@ -510,10 +512,18 @@ func readerToken(ctx context.Context, p *planner.Planner, args []string) error {
 }
 
 func groceries(ctx context.Context, p *planner.Planner, args []string) error {
-	week, dry := schedule.Week(time.Now()), false
-	for _, a := range args {
+	week, dry, to := schedule.Week(time.Now()), false, ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
 		if a == "--dry-run" {
 			dry = true
+			continue
+		}
+		if a == "--copy-to" {
+			if i++; i == len(args) || strings.TrimSpace(args[i]) == "" || strings.HasPrefix(args[i], "--") {
+				return errors.New("use: meal-planner groceries --copy-to \"Project\" [YYYY-MM-DD]")
+			}
+			to = strings.TrimSpace(args[i])
 			continue
 		}
 		if d, err := time.Parse("2006-01-02", a); err != nil || d.Weekday() != time.Sunday {
@@ -536,6 +546,14 @@ func groceries(ctx context.Context, p *planner.Planner, args []string) error {
 		if priced > 0 {
 			fmt.Printf("About %s for %d of them.\n", grocery.Dollars(cents), priced)
 		}
+		return nil
+	}
+	if to != "" {
+		n, err := p.CopyGroceries(ctx, week, to)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Week of %s: %d item(s) copied to %q. The household's list is as it was.\n", week, n, to)
 		return nil
 	}
 	r, err := p.UpdateGroceries(ctx, week)
