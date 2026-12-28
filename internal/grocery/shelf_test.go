@@ -1,6 +1,7 @@
 package grocery
 
 import (
+	"strings"
 	"testing"
 
 	"meal-planner/internal/kroger"
@@ -10,25 +11,92 @@ func product(name, size string, cents int, categories ...string) kroger.Product 
 	return kroger.Product{Name: name, Size: size, Cents: cents, Categories: categories, InStore: true}
 }
 
-func TestPick(t *testing.T) {
-	for name, c := range map[string]struct {
-		food, aisle string
-		found       []kroger.Product
-		want        string
-	}{
-		"not the baby food": {"carrot", "produce", []kroger.Product{product("Gerber Carrots", "4 oz", 99, "Baby"),
-			product("Kroger Whole Carrots", "2 lb", 199, "Produce")}, "Kroger Whole Carrots"},
-		"from the right part of the shop": {"spinach", "produce", []kroger.Product{product("Kroger Cut Leaf Spinach", "13.5 oz", 79, "Canned & Packaged"),
-			product("Fresh Baby Spinach Clamshell", "10 oz", 399, "Produce")}, "Fresh Baby Spinach Clamshell"},
-		"the cheapest for what's in it": {"olive oil", "oils", []kroger.Product{product("Fancy Olive Oil", "8 fl oz", 1299), product("Kroger Olive Oil", "16 fl oz", 699),
-			product("Tuna in Olive Oil with Lemon and Herbs", "3 oz", 100)}, "Kroger Olive Oil"},
-		"not something else":  {"rice", "grains", []kroger.Product{product("Cauliflower Florets", "12 oz", 250)}, ""},
-		"not without a price": {"rice", "grains", []kroger.Product{product("Kroger Rice", "2 lb", 0)}, ""},
+// The names are real ones from a shop's search, with what they were found for.
+func TestFits(t *testing.T) {
+	for food, names := range map[string]struct{ yes, no []string }{
+		"coconut milk":         {[]string{"Thai Kitchen® Unsweetened Coconut Milk", "Kroger® Coconut Milk 13.5 oz Can"}, []string{"Califia Farms Toasted Coconut Almond Milk"}},
+		"Thai basil":           {[]string{"Thai Basil", "Fresh Thai Basil Bunch"}, []string{"Thai Basil Chicken Spring Rolls 12.35 oz"}},
+		"White cheddar cheese": {[]string{"Kroger® Sharp White Cheddar Cheese Block"}, []string{"Pasta Roni White Cheddar Shells & Cheese"}},
+		"Fresh dill":           {[]string{"Fresh Dill", "Simple Truth Organic® Dill 0.5 oz"}, []string{"OH SNAP! Chil-Lime Bites Fresh Dill Pickle Snack Pack 3.25 oz"}},
+		"Onions":               {[]string{"Fresh Yellow Onions", "Onions - 3 lb Bag"}, []string{"Green Onions", "French's Crispy Fried Onions", "Onion Powder"}},
+		"Prawns (shrimp)":      {[]string{"Kroger® Raw Jumbo Shrimp Peeled & Deveined"}, []string{"Jumbo Shrimp Cocktail"}},
+		"Tabasco":              {[]string{"TABASCO® Brand Original Red Pepper Sauce"}, []string{"TABASCO® Sriracha Sauce, Hot Sauce"}},
+		"Whole milk":           {[]string{"Kroger® Vitamin D Whole Milk Gallon"}, []string{"Smith's™ Skim Milk Half Gallon", "Chocolate Whole Milk"}},
+		"Unsalted butter":      {[]string{"Kroger® Unsalted Butter Sticks"}, []string{"Kroger® Salted Butter Sticks", "Unsalted Peanut Butter"}},
+		"Heavy cream":          {[]string{"Kroger® Heavy Whipping Cream Quart"}, []string{"Sour Cream"}},
+		"Cream-style corn":     {[]string{"Kroger Golden Cream Style Corn - 14.75oz can"}, nil},
+		"Pico de Gallo":        {[]string{"La Mexicana® Fresh Pico de Gallo Mild Salsa"}, nil},
+		"Parmesan cheese":      {[]string{"Kroger® Parmesan Shredded Cheese"}, []string{"Garlic Parmesan Wing Sauce"}},
+		"Jalapeños":            {[]string{"Fresh Jalapeno Peppers"}, []string{"Jalapeno Poppers"}},
+		"Red bell peppers":     {[]string{"Fresh Red Bell Pepper"}, []string{"Roasted Red Bell Pepper Hummus"}},
+		"Skin-on salmon":       {[]string{"Kroger® Farm Raised Atlantic Salmon Portions"}, []string{"Salmon Burgers"}},
+		"Guacamole":            {[]string{"Wholly® Guacamole Chunky Guacamole Mild"}, nil},
+		"Cotija cheese":        {[]string{"Cacique® Cotija Part Skim Milk Cheese"}, nil},
+		"Ghee":                 {[]string{"Grass Fed Ghee Clarified Butter Spread"}, nil},
+		"Pickle":               {[]string{"Mt. Olive Kosher Dill Pickle Spears"}, []string{"Pickle Relish"}},
+		"Lemongrass paste":     {[]string{"Gourmet Garden Lemongrass Stir-In Paste"}, nil},
+		"Dried chickpeas":      {[]string{"Kroger® Dried Garbanzo Beans"}, []string{"Kroger® Garbanzo Beans"}},
+		"Garlic":               {[]string{"Garlic", "Garlic 3 ct"}, []string{"Garlic Powder", "Garlic Bread"}},
 	} {
-		got, ok := Pick(c.food, c.aisle, c.found)
-		if got.Name != c.want || ok != (c.want != "") {
-			t.Errorf("%s: %q", name, got.Name)
+		l := Lookups(food)
+		if len(l) == 0 {
+			t.Errorf("%s: nothing to look for", food)
+			continue
 		}
+		for _, n := range names.yes {
+			if !l[0].fits(n) {
+				t.Errorf("%s isn't %q", food, n)
+			}
+		}
+		for _, n := range names.no {
+			if l[0].fits(n) {
+				t.Errorf("%s is %q", food, n)
+			}
+		}
+	}
+}
+
+func TestLookups(t *testing.T) {
+	for food, want := range map[string]string{
+		"Whole milk": "whole milk", "Japanese eggplants": "japanese eggplant|eggplant", "Prawns (shrimp)": "shrimp",
+		"Dried chickpeas": "dried chickpea", "Dried chana dal": "dried chana dal|chana dal", "Homemade Thai Red Curry Paste": "",
+	} {
+		var got []string
+		for _, l := range Lookups(food) {
+			got = append(got, l.Term)
+		}
+		if strings.Join(got, "|") != want {
+			t.Errorf("%s: %q", food, got)
+		}
+	}
+}
+
+func TestFitting(t *testing.T) {
+	all := []kroger.Product{product("Kroger Cut Leaf Spinach", "13.5 oz", 79, "Canned & Packaged"), product("Gerber Spinach", "4 oz", 99, "Baby"),
+		product("Fresh Baby Spinach Clamshell", "10 oz", 399, "Produce"), product("Spinach", "1 bunch", 0, "Produce")}
+	l := Lookups("Spinach")[0]
+	if got := Fitting(l, "produce", all); len(got) != 1 || got[0].Name != "Fresh Baby Spinach Clamshell" {
+		t.Error(got)
+	}
+	if got := Fitting(l, "produce", all[:2]); len(got) != 0 {
+		t.Error("a can for fresh spinach:", got)
+	}
+}
+
+func TestCheapest(t *testing.T) {
+	lemons := []kroger.Product{product("Seedless Lemons", "3 lb", 500), product("Lemon", "1 each", 79)}
+	if p, _ := Cheapest(Need{Pieces: 1}, lemons); p.Name != "Lemon" {
+		t.Error("a bag for one lemon")
+	}
+	if p, _ := Cheapest(Need{Pieces: 9}, lemons); p.Name != "Seedless Lemons" {
+		t.Error("nine lemons, one by one")
+	}
+	cream := []kroger.Product{product("Quart", "1 qt", 500), product("Half pint", "8 fl oz", 249)}
+	if p, _ := Cheapest(Need{Ml: 120}, cream); p.Name != "Half pint" {
+		t.Error("a quart for half a cup")
+	}
+	if _, ok := Cheapest(Need{}, nil); ok {
+		t.Error("something out of nothing")
 	}
 }
 
@@ -48,6 +116,9 @@ func TestCost(t *testing.T) {
 		"cans":                 {Need{Pieces: 3, Unit: "can"}, product("x", "15 oz", 89), 267, 3},
 		"cloves aren't bulbs":  {Need{Pieces: 6, Unit: "clove"}, product("x", "3 oz", 79), 79, 1},
 		"limes, one at a time": {Need{Pieces: 4}, product("x", "1 each", 50), 200, 4},
+		"a cup by weight":      {Need{Ml: 2 * mlPerCup}, product("x", "6 oz", 200), 400, 2},
+		"half a gallon":        {Need{Ml: 6 * mlPerCup}, product("x", "1/2 gal", 249), 249, 1},
+		"heads of garlic":      {Need{Pieces: 27, Unit: "clove"}, product("x", "1 ct", 67), 201, 3},
 		"onions from a bag":    {Need{Pieces: 4}, product("x", "3 lb", 299), 299, 1},
 	} {
 		if cents, packs := Cost(c.n, c.p); cents != c.cents || packs != c.packs {
@@ -57,10 +128,10 @@ func TestCost(t *testing.T) {
 }
 
 func TestWalk(t *testing.T) {
-	items := []Item{{Title: "check"}, {Title: "milk", Food: "milk", Aisle: "dairy products", Shelf: "Dairy"}, {Title: "rice", Food: "rice", Aisle: "grains", Shelf: "Aisle 12"},
+	items := []Item{{Title: "check"}, {Title: "butter", Food: "butter", Shelf: "Dairy"}, {Title: "milk", Food: "milk", Aisle: "dairy products", Shelf: "Dairy"}, {Title: "rice", Food: "rice", Aisle: "grains", Shelf: "Aisle 12"},
 		{Title: "beans", Food: "beans", Aisle: "canned goods", Shelf: "Aisle 4"}, {Title: "kale", Food: "kale", Aisle: "produce", Shelf: "Produce"}}
 	Walk(items)
-	if got := titles(items); got != "kale | beans | rice | milk | check" {
+	if got := titles(items); got != "kale | beans | rice | butter | milk | check" {
 		t.Error(got)
 	}
 }

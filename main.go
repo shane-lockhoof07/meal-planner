@@ -529,6 +529,9 @@ func groceries(ctx context.Context, p *planner.Planner, args []string) error {
 		fmt.Printf("Week of %s: %d item(s). Nothing was written.\n", week, len(items))
 		for _, it := range items {
 			fmt.Println("  " + it.Title)
+			if it.Found != "" {
+				fmt.Println("      " + it.Found)
+			}
 		}
 		if priced > 0 {
 			fmt.Printf("About %s for %d of them.\n", grocery.Dollars(cents), priced)
