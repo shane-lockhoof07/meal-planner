@@ -25,16 +25,18 @@ type CopyLine struct {
 	Unit     string // by name; "" = pieces
 	Food     string
 	Note     string
+	Title    string // the heading over it; "" = the one it has
 }
 
 // Copy is what differs in a copy of a recipe. The rest stays: the picture,
 // the categories, the servings and where it came from.
 type Copy struct {
 	Name, Description string
-	Minutes           int
+	Minutes           int // 0 = as in the original
 	Tag               string
 	Lines             []CopyLine
 	Steps             []string
+	Titles            []string // the steps' headings, where they have any
 }
 
 // CopyRecipe makes a changed copy of a recipe; the original isn't touched. If
@@ -64,8 +66,12 @@ func (c *Client) CopyRecipe(ctx context.Context, token, slug string, x Copy) (Re
 		}
 	}
 	steps := []map[string]any{}
-	for _, s := range x.Steps {
-		steps = append(steps, map[string]any{"title": "", "text": s, "ingredientReferences": []any{}})
+	for i, s := range x.Steps {
+		title := ""
+		if i < len(x.Titles) {
+			title = x.Titles[i]
+		}
+		steps = append(steps, map[string]any{"title": title, "text": s, "ingredientReferences": []any{}})
 	}
 	var made Recipe
 	if err := c.do(ctx, token, http.MethodPost, "/api/recipes/"+url.PathEscape(slug)+"/duplicate", map[string]any{"name": x.Name}, &made); err != nil {
@@ -74,11 +80,14 @@ func (c *Client) CopyRecipe(ctx context.Context, token, slug string, x Copy) (Re
 	if made.Slug == "" || made.Slug == slug {
 		return out, errors.New("mealie didn't say what the copy is called")
 	}
-	err = c.PatchRecipe(ctx, token, made.Slug, map[string]any{
+	fields := map[string]any{
 		"description": x.Description, "recipeIngredient": lines, "recipeInstructions": steps, "tags": tags,
-		"totalTime": fmt.Sprintf("%d minutes", x.Minutes), "prepTime": nil, "performTime": nil,
 		"nutrition": map[string]any{}, // it was the original's
-	})
+	}
+	if x.Minutes > 0 {
+		fields["totalTime"], fields["prepTime"], fields["performTime"] = fmt.Sprintf("%d minutes", x.Minutes), nil, nil
+	}
+	err = c.PatchRecipe(ctx, token, made.Slug, fields)
 	if err == nil {
 		out, err = c.Recipe(ctx, token, made.Slug)
 	}
@@ -111,7 +120,7 @@ func (c *Client) copyLines(ctx context.Context, token string, old []map[string]a
 	}
 	out := []map[string]any{}
 	for _, l := range want {
-		in := map[string]any{"title": "", "note": l.Note, "quantity": l.Quantity, "unit": nil, "food": nil, "originalText": "", "display": ""}
+		in := map[string]any{"title": l.Title, "note": l.Note, "quantity": l.Quantity, "unit": nil, "food": nil, "originalText": "", "display": ""}
 		if l.From >= 0 {
 			if l.From >= len(old) {
 				return nil, errors.New("the recipe has changed since")
@@ -120,6 +129,9 @@ func (c *Client) copyLines(ctx context.Context, token string, old []map[string]a
 				in[k] = v
 			}
 			delete(in, "referenceId") // each line has its own
+			if l.Title != "" {
+				in["title"] = l.Title
+			}
 			if q, _ := in["quantity"].(float64); q == l.Quantity {
 				out = append(out, in)
 				continue

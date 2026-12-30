@@ -36,6 +36,7 @@ type page struct {
 	PrepOf       string // on a meal's page: its recipe
 	PrepName     string
 	Calendar     planner.CalendarView
+	Cook         *cookPage
 }
 
 func (h *Handler) page(s *session, title string) page {
@@ -66,7 +67,7 @@ type slotView struct {
 
 var pages = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML, "prep": prepHTML} {
+	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML, "prep": prepHTML, "cook": cookHTML} {
 		out[name] = template.Must(template.Must(template.New(name).Funcs(funcs).Parse(layoutHTML)).Parse(body))
 	}
 	return out
@@ -83,10 +84,10 @@ func (h *Handler) render(w http.ResponseWriter, status int, name string, p page)
 	}
 	out := b.Bytes()
 	if h.Prefix != "" {
-		// The templates write this page's own links as href="/..." and
-		// action="/..."; text from elsewhere is escaped, so its quotes
+		// The templates write this page's own links as href="/...",
+		// action="/..." and src="/..."; text from elsewhere is escaped, so its quotes
 		// can't look like that.
-		for _, a := range []string{`href="/`, `action="/`} {
+		for _, a := range []string{`href="/`, `action="/`, `src="/`} {
 			out = bytes.ReplaceAll(out, []byte(a), []byte(a[:len(a)-1]+h.Prefix+"/"))
 		}
 	}
@@ -96,7 +97,8 @@ func (h *Handler) render(w http.ResponseWriter, status int, name string, p page)
 }
 
 // The pages are plain HTML forms: no JavaScript, so the Content Security
-// Policy can forbid scripts entirely.
+// Policy can forbid scripts entirely. The one exception is cooking (cook.go),
+// which keeps the screen on and has timers; it works without, too.
 
 const layoutHTML = `<!DOCTYPE html>
 <html lang="en">
@@ -109,13 +111,16 @@ const layoutHTML = `<!DOCTYPE html>
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-</head>
-<body>
+{{if .Cook}}{{if .Cook.Waiting}}<noscript><meta http-equiv="refresh" content="5"></noscript>
+{{end}}<script src="/cook.js?v={{.Version}}" defer></script>
+{{end}}</head>
+<body{{if .Cook}} class="cooking"{{end}}>
 <header>
   <a class="brand" href="/">meals</a>
   {{if .Person}}
   <nav>
     <a href="/">Plan</a>
+    <a href="/cook">Cook</a>
     <a href="/settings">Settings</a>
     <form method="post" action="/logout" class="inline">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -169,6 +174,7 @@ const weekHTML = `{{define "body"}}
     <div class="what"><span class="label">{{$label}}</span>
       {{if and .Slug $p.MealieLink}}<a class="name" href="{{recipe $p.MealieLink .Slug}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}
       {{if .New}}<span class="tag">New</span>{{end}}
+      {{if and .RecipeID .Slot}}<a class="change" href="/cook/{{.Date}}/{{.Meal}}">Cook</a>{{end}}
       {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
     </div>
     {{if .Versions}}<div class="about">{{range .Versions}}<a href="/version/{{.ID}}">Look at the {{.Kind}} version</a>{{end}}</div>{{end}}
@@ -363,6 +369,85 @@ const prepHTML = `{{define "body"}}
 {{end}}
 {{end}}`
 
+const cookHTML = `{{define "body"}}
+{{with .Cook}}
+<div id="cook" data-key="{{.Date}}/{{.Meal}}/{{.RecipeID}}">
+<div class="cookhead">
+  <a class="close" href="{{.Back}}" aria-label="Close">✕</a>
+  <div><h1>{{.Name}}</h1><p class="hint">{{.Serves}}{{if .Swaps}} · changed this time{{end}}</p></div>
+</div>
+<div class="tabs" role="tablist" hidden>
+  <button type="button" role="tab" data-tab="things">Ingredients</button>
+  <button type="button" role="tab" data-tab="steps">Steps</button>
+  <button type="button" role="tab" data-tab="ask">Ask</button>
+</div>
+<p class="error" id="trouble" role="alert" hidden></p>
+<div id="timers" aria-live="polite"></div>
+
+<section id="things">
+<h2>Ingredients</h2>
+{{if .Outdated}}<p class="notice">The recipe was changed since you swapped something, so this is the recipe again.</p>{{end}}
+{{if .Swaps}}<div class="offer"><p><b>Changed for this time only</b></p>
+<ul>{{range .Swaps}}<li>{{.Say}}</li>{{end}}</ul>
+<div class="row"><form method="post" action="{{$.Cook.Here}}" data-live>{{template "cookform" $}}<button class="second small" name="do" value="undo">Undo the last change</button></form></div>
+{{if .SavedID}}<p>Saved as “{{.SavedName}}”.</p>
+{{else}}<details><summary>Save as my version</summary><form method="post" action="{{$.Cook.Here}}" data-live class="ask">{{template "cookform" $}}
+<label>Its name <input name="name" maxlength="120" value="{{.SaveAs}}" required></label><button class="small" name="do" value="save">Save</button></form>
+<p class="hint">It becomes a recipe of its own beside this one, which stays as it is.</p></details>{{end}}
+</div>{{end}}
+<ul class="things">
+{{range .Lines}}{{if .Title}}<li class="heading">{{.Title}}</li>{{end}}
+<li><label class="check"><input type="checkbox" data-tick="{{.Text}}"> <span{{if .New}} class="fresh"{{end}}>{{.Text}}</span></label>
+{{if and .Food $.CanChange}}<form method="post" action="{{$.Cook.Here}}" data-live data-ask>{{template "cookform" $}}<input type="hidden" name="text" value="I don't have {{.Food}}. What can I use instead?"><button class="link" name="do" value="ask" aria-label="I don't have {{.Food}}">Don't have it</button></form>{{end}}</li>
+{{else}}<li>This recipe has no ingredients written down.</li>{{end}}
+</ul>
+</section>
+
+<section id="steps">
+<h2>Steps</h2>
+{{if .Scaled}}<p class="hint">Amounts written in the steps are for the recipe as it is. Go by the ones under each step: they're for this meal.</p>{{end}}
+{{$n := len .Steps}}
+{{range .Steps}}<article class="step" data-step="{{.N}}">
+<h3>{{.N}} <span class="hint">of {{$n}}</span>{{if .Title}} · {{.Title}}{{end}}</h3>
+<p class="do">{{.Text}}</p>
+{{if .Timers}}<p class="timers">{{range .Timers}}<button type="button" class="second" data-timer="{{.Seconds}}" data-label="{{.Label}}" hidden>⏱ {{.Label}}</button> {{end}}</p>{{end}}
+{{if .Uses}}<ul class="uses">{{range .Uses}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</article>
+{{else}}<p>This recipe has no steps written down.</p>{{end}}
+</section>
+
+<section id="ask"{{if .Waiting}} data-waiting{{end}}>
+<h2>Ask while you cook</h2>
+<div id="chat">
+{{range $i, $t := .Chat}}<div class="turn{{if .You}} you{{else}} said{{end}}{{if .Failed}} failed{{end}}"><p>{{.Text}}</p>
+{{with .Offer}}<div class="offer"><ul>{{range .Swaps}}<li><b>{{.Say}}</b>{{if .Why}}<div class="hint">{{.Why}}</div>{{end}}</li>{{end}}</ul>
+{{if .Brings}}<p class="over"><b>Not in the recipe, but in this, going by the names: {{range $k, $b := .Brings}}{{if $k}}, {{end}}{{$b}}{{end}}.</b></p>{{end}}
+{{if eq .State "offered"}}<form method="post" action="{{$.Cook.Here}}" data-live class="row">{{template "cookform" $}}<input type="hidden" name="turn" value="{{$i}}">
+<button name="do" value="use">Use it</button><button class="second" name="do" value="decline">No</button></form>
+{{else if eq .State "used"}}<p class="hint">Worked in, for this time. The steps are changed too.</p>
+{{else if eq .State "stale"}}<p class="hint">Something else was changed since. Ask again if you want this.</p>
+{{else}}<p class="hint">Not used.</p>{{end}}</div>{{end}}
+</div>{{end}}
+{{if .Waiting}}<div class="turn"><p class="thinking" role="status">Thinking…</p></div>
+{{else if not .Chat}}<p class="hint">Something missing, or not sure it's done? Ask. A swap changes the ingredients and the steps for this time, once you say so.</p>{{end}}
+</div>
+{{if $.CanChange}}<form method="post" action="{{.Here}}" data-live class="ask" id="askform">{{template "cookform" $}}
+<label>Your question <input name="text" maxlength="400" required autocomplete="off" enterkeyhint="send" placeholder="I forgot the lentils"></label>
+<button name="do" value="ask"{{if .Waiting}} disabled{{end}}>Ask</button></form>
+<p class="hint">A model answers, and it can be wrong: go by your own eyes and thermometer, and by the label for allergies.</p>
+{{else}}<p class="hint">Asking needs a model, and none is set up here.</p>{{end}}
+</section>
+
+<div class="cookbar" hidden>
+  <button type="button" class="second" data-go="-1">Back</button>
+  <span id="where" hidden></span>
+  <button type="button" data-go="1">Next</button>
+</div>
+</div>
+{{end}}
+{{end}}
+{{define "cookform"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="recipe" value="{{.Cook.RecipeID}}"><input type="hidden" name="step" value="0">{{end}}`
+
 const settingsHTML = `{{define "body"}}
 {{with .Settings}}
 <h1>Settings</h1>
@@ -487,7 +572,29 @@ label.check { display: flex; gap: .5rem; align-items: baseline; } label.check in
 .notice, .error { border-radius: 10px; padding: .6rem .9rem; border: 1px solid; }
 .notice { border-color: var(--accent); } .error { border-color: var(--bad); color: var(--bad); }
 .hint { color: var(--dim); font-size: .88rem; }
-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }`
+code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }
+[hidden] { display: none !important; }
+.cooking > header { display: none; } .cooking main { max-width: 44rem; padding-bottom: 7rem; }
+.cookhead { display: flex; gap: .8rem; align-items: center; } .cookhead h1, .cookhead p { margin: 0; }
+.close { flex: none; width: 3rem; height: 3rem; line-height: 3rem; text-align: center; border-radius: 50%; background: var(--card); border: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; }
+.tabs { display: flex; gap: .4rem; margin: .8rem 0; } .tabs button { flex: 1; min-height: 3rem; background: transparent; color: var(--fg); border-color: var(--line); padding: .4rem; }
+.tabs button[aria-selected=true] { background: var(--accent); color: var(--on); border-color: var(--accent); } .tabs .news::after { content: " ●"; color: var(--warn); }
+.things { list-style: none; padding: 0; margin: 0; font-size: 1.1rem; } .things li { display: flex; align-items: center; gap: .6rem; border-top: 1px solid var(--line); }
+.things .heading { font-weight: 700; padding: .9rem 0 .4rem; border: 0; }
+.things label { flex: 1; margin: 0; padding: .7rem 0; color: var(--fg); font-size: inherit; align-items: center; } .things input { width: 1.4rem !important; height: 1.4rem; flex: none; }
+.things input:checked + span { color: var(--dim); text-decoration: line-through; } .things button.link { font-size: .85rem; padding: .8rem 0; white-space: nowrap; text-decoration: underline; }
+.step { border-top: 1px solid var(--line); padding: .8rem 0; } .step h3 { margin: 0; font-size: 1.05rem; color: var(--accent); }
+.do { font-size: 1.45rem; line-height: 1.45; margin: .5rem 0 1rem; } .timers button { min-height: 3rem; font-size: 1.1rem; margin: 0 .4rem .4rem 0; }
+.uses { list-style: none; margin: 0; padding: .6rem .9rem; border-radius: 10px; background: var(--bg); font-size: 1.1rem; } .uses li { padding: .2rem 0; }
+.scripted .step { border: 0; padding: 0; } .scripted #steps > h2, .scripted #things > h2, .scripted #ask > h2 { display: none; }
+.cookbar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: .8rem; background: var(--card); border-top: 1px solid var(--line);
+  padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); } .cookbar button { flex: 1; min-height: 3.6rem; font-size: 1.2rem; } .cookbar span { color: var(--dim); white-space: nowrap; }
+.turn { margin: .6rem 0; max-width: 92%; } .turn > p { margin: 0; padding: .6rem .9rem; border-radius: 14px; background: var(--bg); font-size: 1.12rem; }
+.turn.you { margin-left: auto; width: fit-content; } .turn.you > p { background: var(--accent); color: var(--on); } .turn.failed > p { color: var(--bad); }
+.turn .offer { margin: .5rem 0 0; } .turn .offer button { min-height: 3rem; } .thinking { color: var(--dim); }
+#askform label { flex: 1 1 10rem; } #askform input { min-height: 3rem; } #askform button { min-height: 3rem; }
+#timers div { display: flex; align-items: center; gap: .8rem; border: 1px solid var(--accent); border-radius: 10px; padding: .4rem .5rem .4rem .9rem; margin: .5rem 0; background: var(--card); font-size: 1.15rem; }
+#timers b { font-variant-numeric: tabular-nums; font-size: 1.4rem; } #timers span { flex: 1; } #timers .done { background: var(--warn); color: var(--bg); border-color: var(--warn); } #timers .done button { background: var(--bg); color: var(--fg); }`
 
 type listView struct {
 	Page page

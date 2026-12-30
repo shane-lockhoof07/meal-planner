@@ -52,14 +52,19 @@ func recipe(name string, servings float64, minutes int, category string, lines .
 		in.Food = &mealie.Food{ID: strings.ReplaceAll(food, " ", "-"), Name: food}
 		r.Ingredients = append(r.Ingredients, in)
 	}
-	for _, s := range steps[name] {
+	todo := steps[name]
+	if todo == nil {
+		first := r.Ingredients[0].Food.Name
+		todo = []string{"Wash and cut the vegetables, and get the rest out.", fmt.Sprintf("Cook the %s until it's done, about %d minutes.", first, max(minutes-15, 5)), "Add everything else, and cook it through for 5 to 10 minutes.", "Taste, season and serve."}
+	}
+	for _, s := range todo {
 		r.Instructions = append(r.Instructions, mealie.Step{Text: s})
 	}
 	return r
 }
 
-// steps are only written out where there is something to see: a version, or
-// something to start ahead.
+// steps are written out where there is something to see: a version, something
+// to start ahead, or a swap while cooking.
 var steps = map[string][]string{"Lemon chicken and farro": {
 	"Marinate the chicken in lemon juice, oil and garlic for 3 hours.",
 	"Cook the farro.",
@@ -73,6 +78,12 @@ var steps = map[string][]string{"Lemon chicken and farro": {
 	"Add the tomato and the drained chickpeas, and simmer for 10 minutes.",
 	"Stir in the spinach until it wilts, and serve over the rice.",
 }}
+
+// noSpinach is an answer while cooking the chickpea curry, as a model might
+// write it.
+const noSpinach = `{"answer":"Use kale instead. It's a bit chewier and more bitter, so slice it thin and give it a few minutes longer.",
+"changes":[{"action":"replace","line":3,"quantity":4,"unit":"ounce","food":"kale","note":"stems out, sliced thin","why":"It does the same for the colour and holds up in the sauce."}],
+"steps":[{"step":4,"text":"Stir in the kale and cook for 5 minutes until it's tender, then serve over the rice."}]}`
 
 // curry is a version as a model might write it: the demo has no model.
 var curry = planner.Rewrite{Minutes: 15,

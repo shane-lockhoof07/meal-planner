@@ -69,6 +69,8 @@ type Organizer struct {
 }
 
 type Ingredient struct {
+	// Title is a heading over this and the lines after it: "For the sauce".
+	Title    string   `json:"title"`
 	Quantity *float64 `json:"quantity"`
 	Unit     *Unit    `json:"unit"`
 	Food     *Food    `json:"food"`
@@ -85,14 +87,16 @@ type Ref struct {
 
 type Unit struct {
 	Name             string  `json:"name"`
+	PluralName       string  `json:"pluralName,omitempty"`
 	StandardQuantity float64 `json:"standardQuantity"`
 	StandardUnit     string  `json:"standardUnit"`
 }
 
 type Food struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Label *Label `json:"label"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	PluralName string `json:"pluralName,omitempty"`
+	Label      *Label `json:"label"`
 	// Households that marked the food as "on hand".
 	OnHand []string `json:"householdsWithIngredientFood"`
 }

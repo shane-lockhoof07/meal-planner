@@ -55,6 +55,7 @@ type Planner struct {
 	prepSaid  map[string]bool
 
 	calendarMu sync.Mutex // changing the calendar's sign-in
+	cookMu     sync.Mutex // changing what is noted about a meal being cooked
 
 	drafting           sync.Mutex // one draft at a time; it may wait hours for the model
 	busy               sync.Mutex // one change to a plan or list at a time; a long list can take minutes

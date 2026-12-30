@@ -114,6 +114,7 @@ var (
 	oyster   = words(`oyster`)
 	wheat    = words(`wheat|flour|bread|breadcrumb|panko|pasta|spaghetti|penne|linguine|fettuccine|macaroni|rigatoni|orzo|couscous|noodle|flour tortilla|bun|pita|naan|bulgur|farro|barley|seitan|gnocchi|cracker|soy sauce`)
 	soyFoods = words(`soy|soy sauce|tamari|tofu|tempeh|edamame|miso`)
+	sesame   = words(`sesame|tahini|hummus|halva`)
 	berries  = words(`berry|berries|strawberry|strawberries|blueberry|blueberries|raspberry|raspberries|blackberry|blackberries|cranberry|cranberries`)
 )
 
@@ -152,6 +153,8 @@ func (r Recipe) HasFood(food string) bool {
 		})
 	case "nut":
 		return anyOf(nuts)
+	case "sesame":
+		return anyOf(sesame)
 	case "berry":
 		return anyOf(berries)
 	case "shellfish":

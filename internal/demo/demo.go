@@ -87,6 +87,10 @@ func Seed(ctx context.Context, p *planner.Planner, now time.Time) error {
 		MadeFrom: "1", State: "offered", Body: body}); err != nil {
 		return err
 	}
+	if err := p.Rehearse(ctx, planner.CookMeal{Date: now.Format("2006-01-02"), Meal: planner.MealNow, RecipeID: "chickpea-curry"},
+		"I forgot to buy the spinach. What can I use?", noSpinach); err != nil {
+		return err
+	}
 	_, err = p.UpdateGroceries(ctx, schedule.ThisWeek(now))
 	return err
 }
