@@ -137,6 +137,10 @@ everything Mealie knows about them; Mealie reads the amount and the food from th
 those over. The last edit of a recipe can be undone, until it's changed again. Deleting a
 recipe, its picture and its tags are still for Mealie.
 
+For a food diary, `GET /api/meals?from=2026-12-20&to=2026-12-21` gives the lunches and dinners of up to
+eight days with their recipes' servings and ingredient amounts. Leftovers point at the dinner they came
+from. It takes the same kind of token; make one of its own with `meal-planner ha-token <name>`.
+
 ## The grocery list
 
 Every recipe in next week's Mealie plan counts, times the scale set on the plan entry.

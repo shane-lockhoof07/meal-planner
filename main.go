@@ -24,7 +24,7 @@
 //	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
 //	MEALS_NTFY_URL          ntfy server                                        (default https://ntfy.sh)
 //	MEALS_DEMO              "true": made-up data in an empty database, nothing sent anywhere (compose.demo.yaml)
-//	MEALS_ADDR              the page, /api/today and /healthz                  (default :8080)
+//	MEALS_ADDR              the page, /api/today, /api/meals and /healthz      (default :8080)
 //
 // What the settings page starts from, until someone saves it:
 //
@@ -97,7 +97,8 @@ const usage = `meal-planner <command>
   ntfy-off <name>        stop a person's notifications
   ntfy-test <name>       send the request prompt to one person now
   password <name>        set a person's password for the page (asked for, hidden)
-  ha-token [name]        make a read-only token for /api/today, /api/week and /api/recipe; shown once
+  ha-token [name]        make a read-only token for /api/today, /api/week, /api/meals and
+                         /api/recipe; shown once
   cook-eval <model>...   ask models what people ask while cooking, and compare how often they are
                          right and how fast; --no-facts asks without the planner's own facts
   status                 what is set up, and when the next step is
