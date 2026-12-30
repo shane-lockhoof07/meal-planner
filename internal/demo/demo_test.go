@@ -115,7 +115,7 @@ func TestDemo(t *testing.T) {
 		t.Error("saved twice:", again, err)
 	}
 	mine, err := p.Cook(ctx, planner.CookMeal{Date: m.Date, Meal: m.Meal, RecipeID: id})
-	if err != nil || mine.Name != "Chickpea curry with kale" || len(mine.Lines) != 5 || mine.Lines[2].Text != "4 ounces kale, stems out, sliced thin" || !strings.Contains(mine.Steps[3].Text, "kale") {
+	if err != nil || mine.Name != "Chickpea curry with kale" || len(mine.Lines) != 5 || mine.Lines[2].Text != "5 ounces kale" || !strings.Contains(mine.Steps[3].Text, "kale") {
 		t.Errorf("%+v %v", mine, err)
 	}
 	if v, err := p.Cook(ctx, planner.CookMeal{Date: "2026-12-30", Meal: m.Meal, RecipeID: m.RecipeID}); err != nil || v.Lines[2].Text != "5 ounces spinach" {

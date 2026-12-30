@@ -254,7 +254,16 @@ func (c *cooking) facts(st plan.Settings, q string) []string {
 			out = append(out, fishFact)
 		}
 	}
-	if asksSwap.MatchString(q) {
+	for _, r := range rescues {
+		if r.when.MatchString(q) {
+			out = append(out, r.text)
+		}
+	}
+	if say, _ := c.allergy(q); say != "" {
+		out = append(out, say)
+	}
+	// Where the changes are ready-made, those say it all.
+	if asksSwap.MatchString(q) && len(c.ready(st, q, "")) == 0 {
 		n := 0
 		for _, name := range swapNames {
 			key := " " + plan.FoodWords(name) + " "

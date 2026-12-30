@@ -116,8 +116,10 @@ go by your eyes, a thermometer and the label.
 **A small model for it.** `MEALS_COOK_MODEL` names a faster model for these questions. It's loaded when
 somebody opens the page, so the first answer doesn't wait for that, and stays while the page is in front
 or a timer runs. Ten minutes after the last sign of life model-hub loads its usual model again. This needs a model-hub with
-`/api/stand-in`; its other bulk work waits meanwhile. Swaps, safe temperatures and sums are looked up by the
-planner and given to the model with the question, so that it doesn't have to know them. Whether a
+`/api/stand-in`; its other bulk work waits meanwhile. The planner helps it: safe temperatures, sums and ways to save a dish are looked up and given with the
+question, and for common swaps the change is worked out for tonight's amounts beforehand: the model
+only picks one, and the planner writes it into the ingredients and the steps. Which ingredients have an
+allergen by their name is looked up too; labels still decide. Whether a
 model is good enough, you can measure: `meal-planner cook-eval qwen3.5:4b gemma4:26b` asks each the
 same questions about made-up recipes and shows how many it got right, and how fast.
 

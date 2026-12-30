@@ -15,8 +15,14 @@ import (
 	"meal-planner/internal/plan"
 )
 
+// bare is a recipe without the foods asked about: for its own, the swaps are
+// ready-made and not told as facts.
+func bare() *cooking {
+	return &cooking{meal: CookMeal{Scale: 1}, recipe: evalRecipe("x", []string{"1|cup|water"}, "Boil it.")}
+}
+
 func TestFactsForAQuestion(t *testing.T) {
-	c := soup()
+	c := bare()
 	for q, want := range map[string]string{
 		"I forgot the lentils":                             "Instead of lentil: canned or cooked beans",
 		"no coconut milk":                                  "Instead of coconut milk: cream",
@@ -28,6 +34,11 @@ func TestFactsForAQuestion(t *testing.T) {
 		"200°C?":                                           "200 C is 392 F.",
 		"The chicken is at 150 degrees inside, is it done": "165 F",
 	} {
+		if got := strings.Join(c.facts(plan.Defaults(), q), " "); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", q, got)
+		}
+	}
+	for q, want := range map[string]string{"It's too salty!": "Too salty: thin it", "this is way too thin": "Too thin", "the bottom burnt": "Burnt", "is it vegan": "Nothing here has"} {
 		if got := strings.Join(c.facts(plan.Defaults(), q), " "); !strings.Contains(got, want) {
 			t.Errorf("%s: %q", q, got)
 		}
@@ -46,13 +57,13 @@ func TestFactsForAQuestion(t *testing.T) {
 func TestFactsLeaveOutWhatIsKeptOut(t *testing.T) {
 	st := plan.Defaults()
 	st.KeepOut = "nut, dairy"
-	got := strings.Join(soup().facts(st, "I have no tahini and no cream"), " ")
+	got := strings.Join(bare().facts(st, "I have no tahini and no cream"), " ")
 	if strings.Contains(got, "cashew") || strings.Contains(got, "yogurt") || strings.Contains(got, "butter;") || !strings.Contains(got, "sunflower") || !strings.Contains(got, "coconut milk") {
 		t.Error(got)
 	}
 	// All the names can be found, and name what they bring.
 	for name, list := range swapFacts {
-		if !strings.Contains(strings.Join(soup().facts(plan.Defaults(), "no "+name), " "), "Instead of "+name+":") {
+		if !strings.Contains(strings.Join(bare().facts(plan.Defaults(), "no "+name), " "), "Instead of "+name+":") {
 			t.Errorf("%s isn't found", name)
 		}
 		for _, s := range list {
@@ -69,7 +80,7 @@ func TestTheModelGetsTheFacts(t *testing.T) {
 	if _, err := c.reply(context.Background(), plan.Defaults(), 1, says(&sent, `{"answer":"Split peas.","changes":[],"steps":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if last := sent[0][len(sent[0])-1].Content; !strings.Contains(last, "Facts:") || !strings.Contains(last, "split peas") {
+	if last := sent[0][len(sent[0])-1].Content; !strings.Contains(last, "Ready-made changes") || !strings.Contains(last, "split peas") {
 		t.Error("a follow-up has none of what it's about:", last)
 	}
 }
@@ -106,7 +117,7 @@ func TestEvalComparesModels(t *testing.T) {
 	if err := p.EvalModels(context.Background(), &out, []string{"small", "big"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "4/14") || asked["small"] != asked["big"] || asked["small"] < 15 {
+	if !strings.Contains(out.String(), "9/27") || asked["small"] != asked["big"] || asked["small"] < 28 {
 		t.Error(out.String(), asked)
 	}
 	if !slices.Contains(stood, "PUTsmall") || slices.Contains(stood, "PUTbig") || stood[len(stood)-1] != "DELETE" {
