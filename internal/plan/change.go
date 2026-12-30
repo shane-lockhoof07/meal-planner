@@ -104,7 +104,7 @@ func off(t Target, n int) int {
 var (
 	dairy = words(`milk|butter|cream|cheese|yogurt|yoghurt|mozzarella|parmesan|feta|cheddar|ricotta|ghee|half-and-half|creme fraiche|mascarpone|halloumi|paneer|queso`)
 	// These have the word in them and no dairy.
-	notDairy = words(`coconut milk|coconut cream|almond milk|oat milk|soy milk|peanut butter|almond butter|cashew butter|butternut squash|butter lettuce|butter bean|cream of tartar`)
+	notDairy = words(`coconut milk|coconut cream|coconut yogurt|coconut yoghurt|seed butter|almond milk|oat milk|soy milk|peanut butter|almond butter|cashew butter|butternut squash|butter lettuce|butter bean|cream of tartar`)
 	// Meat and fish that no weekly target counts.
 	otherMeat = words(`gelatin|lard|suet|tallow|worcestershire|meat|meatball|rabbit|goose|liver`)
 	otherFish = words(`oyster|octopus|calamari|crawfish|crayfish|monkfish|flounder|caviar`)

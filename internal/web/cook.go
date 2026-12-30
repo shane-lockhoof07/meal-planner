@@ -28,6 +28,26 @@ type cookPage struct {
 	planner.CookView
 	Here, Back string
 	Waiting    bool // for an answer
+	Warm       bool // the page says every minute that it's still open
+}
+
+// warm has the model for cooking loaded, without keeping the page waiting.
+func (h *Handler) warm() {
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		ctx, cancel := context.WithTimeout(h.Base, 15*time.Second)
+		defer cancel()
+		if err := h.Planner.Warm(ctx); err != nil {
+			h.Log.Warn("loading the model for cooking", "err", err) // a question loads it too, only later
+		}
+	}()
+}
+
+// stillCooking is what an open page says every minute.
+func (h *Handler) stillCooking(w http.ResponseWriter, _ *http.Request, _ *session) {
+	h.warm()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // cookMeal reads which meal an address is about.
@@ -93,6 +113,9 @@ func (h *Handler) cook(w http.ResponseWriter, r *http.Request, s *session) {
 	}
 	p.CanChange = h.Planner.CanChange(r.Context())
 	p.Error = cookProblems[r.URL.Query().Get("e")]
+	if p.Cook.Warm = p.CanChange && h.Planner.Warms(); p.Cook.Warm {
+		h.warm()
+	}
 	h.mu.Lock()
 	p.Cook.Waiting = h.asking[cookKey(v.CookMeal)]
 	h.mu.Unlock()

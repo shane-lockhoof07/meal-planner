@@ -36,9 +36,12 @@ type Planner struct {
 	Model  string
 	// ChangeModel changes a week when asked (change.go); "" = Model.
 	ChangeModel string
-	KrogerURL   string        // for tests; "" = Kroger's own
-	GoogleURL   string        // for tests; "" = Google's
-	Defaults    plan.Settings // this install's, until someone saves others
+	// CookModel answers while cooking: a small one that is loaded when somebody
+	// opens the page (Warm). "" = Model.
+	CookModel string
+	KrogerURL string        // for tests; "" = Kroger's own
+	GoogleURL string        // for tests; "" = Google's
+	Defaults  plan.Settings // this install's, until someone saves others
 
 	PromptAt, DraftAt, DraftNoticeAt, GroceriesAt, GroceriesNoticeAt schedule.Slot
 	// Titles of the shared Vikunja projects.
@@ -57,6 +60,8 @@ type Planner struct {
 	calendarMu sync.Mutex // changing the calendar's sign-in
 	cookMu     sync.Mutex // changing what is noted about a meal being cooked
 	editMu     sync.Mutex // changing a recipe for good
+	warmMu     sync.Mutex // guards warmed
+	warmed     time.Time  // when model-hub was last told that somebody is cooking
 
 	drafting           sync.Mutex // one draft at a time; it may wait hours for the model
 	busy               sync.Mutex // one change to a plan or list at a time; a long list can take minutes

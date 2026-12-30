@@ -156,6 +156,17 @@ func (c *Client) Heartbeat(ctx context.Context, waiting int, oldest *time.Time) 
 	return c.do(ctx, http.MethodPut, "/api/heartbeat", body, nil)
 }
 
+// StandIn has a fast model kept in memory in the usual one's place, for d from
+// now. It is loaded at once, ahead of the first request for it.
+func (c *Client) StandIn(ctx context.Context, model string, d time.Duration) error {
+	return c.do(ctx, http.MethodPut, "/api/stand-in", map[string]any{"model": model, "minutes": int(d.Minutes())}, nil)
+}
+
+// EndStandIn lets the usual model come back.
+func (c *Client) EndStandIn(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/api/stand-in", nil, nil)
+}
+
 // Cancel withdraws a queued request.
 func (c *Client) Cancel(ctx context.Context, id int64) error {
 	return c.do(ctx, http.MethodDelete, fmt.Sprintf("/api/requests/%d", id), nil, nil)

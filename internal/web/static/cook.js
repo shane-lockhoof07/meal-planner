@@ -187,6 +187,15 @@
     save();
   });
 
+  // ---- while somebody is here, the model for questions stays loaded
+  const here = $("#here");
+  const present = () => {
+    if (!here || (document.visibilityState !== "visible" && !state.timers.some((t) => t.ends > Date.now()))) return;
+    fetch(here.getAttribute("action"), { method: "POST", body: new URLSearchParams(new FormData(here)) }).catch(() => { /* the next one may get through */ });
+  };
+  setInterval(present, 60000);
+  document.addEventListener("visibilitychange", present);
+
   document.body.classList.add("scripted");
   $(".tabs").hidden = false;
   show();

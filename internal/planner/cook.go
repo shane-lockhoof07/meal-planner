@@ -79,6 +79,7 @@ type cooking struct {
 	recipe   mealie.Recipe
 	body     cookBody
 	outdated bool // the recipe has changed since it was swapped
+	noFacts  bool // an eval without them; see cookfacts.go
 }
 
 // PlannedMeal finds what to cook for lunch or dinner on a day.

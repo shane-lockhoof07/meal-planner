@@ -152,6 +152,7 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /prep/{recipe}", h.auth(h.savePrep))
 	m.HandleFunc("GET /cook.js", asset("text/javascript; charset=utf-8", cookJS))
 	m.HandleFunc("GET /cook", h.auth(h.cookNext))
+	m.HandleFunc("POST /cook", h.auth(h.stillCooking))
 	m.HandleFunc("GET /cook/{date}/{meal}", h.auth(h.cook))
 	m.HandleFunc("POST /cook/{date}/{meal}", h.auth(h.cookDo))
 	m.HandleFunc("GET /cook/recipe/{recipe}", h.auth(h.cook))
