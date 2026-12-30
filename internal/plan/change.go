@@ -54,6 +54,9 @@ func Breaks(st Settings, before, after []*Recipe) []string {
 		if l := st.Limit(Slots[i]); l > 0 && r.Minutes > l {
 			out = append(out, fmt.Sprintf("%s takes %d minutes, and %s has %d at most", r.Name, r.Minutes, name, l))
 		}
+		if r.BeforeShopping(st, Slots[i]) {
+			out = append(out, fmt.Sprintf("%s for %s has to be started before the shopping is done", r.Name, name))
+		}
 		// Moving a meal within the week doesn't make it more of a repeat.
 		if r.DaysAgo > 0 && r.DaysAgo <= RepeatDays && !planned(before, r.Dish()) {
 			out = append(out, fmt.Sprintf("%s was eaten %d days before this week", r.Name, r.DaysAgo))

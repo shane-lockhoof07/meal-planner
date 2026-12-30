@@ -30,6 +30,7 @@ rest:
         json_attributes:
           - dinner_minutes
           - cook_ahead
+          - prep
           - week
       - name: Lunch Today
         unique_id: meal_planner_lunch
@@ -66,6 +67,12 @@ content: |
   {%- if loop.first %}**Cook ahead today**
   {% endif %}
   - {{ s }}
+  {%- endfor %}
+
+  {% for s in state_attr('sensor.dinner_tonight', 'prep') or [] %}
+  {%- if loop.first %}**Start ahead**
+  {% endif %}
+  - {{ as_timestamp(s.at) | timestamp_custom('%a %H:%M') }}: {{ s.what }}
   {%- endfor %}
 
   | | Lunch | Dinner |

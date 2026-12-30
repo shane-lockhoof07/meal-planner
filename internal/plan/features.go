@@ -25,6 +25,7 @@ type Recipe struct {
 	Suggested      bool     // a new one, on trial
 	Buys           []Buy    // what it puts on the grocery list
 	Of             string   // the recipe this is a version of; "" = none
+	Prep           []Prep   // what to start ahead, in the recipe's order
 }
 
 // Dish is the same for a recipe and its versions: eating the one is eating
@@ -119,6 +120,14 @@ func Describe(r mealie.Recipe) Recipe {
 	}
 	out.features(out.Foods)
 	out.Staples = staplesIn(out.Foods)
+	var steps, lines []string
+	for _, s := range r.Instructions {
+		steps = append(steps, s.Text)
+	}
+	for _, in := range r.Ingredients {
+		lines = append(lines, firstOf(in.Display, in.OriginalText, in.Note))
+	}
+	out.Prep = ReadPrep(steps, lines)
 	return out
 }
 

@@ -64,10 +64,14 @@ type Settings struct {
 	FewerItems     int    `json:"fewer_items"`     // how much a short grocery list counts: 0 = not, 3 = a lot
 	Versions       bool   `json:"versions"`        // have the model write simpler and premade versions after a draft
 	KeepOut        string `json:"keep_out"`        // foods no such version may bring in, comma separated
+	LunchAt        string `json:"lunch_at"`        // when they eat: what to start ahead counts back from it
+	DinnerAt       string `json:"dinner_at"`
+	ShopBy         string `json:"shop_by"` // on Saturday: nothing should have to be started earlier
 }
 
 func Defaults() Settings {
-	return Settings{Servings: 3, WeeknightMin: 45, ReheatMin: 30, NeverBuy: "salt, black pepper", FewerItems: 2, Versions: true}
+	return Settings{Servings: 3, WeeknightMin: 45, ReheatMin: 30, NeverBuy: "salt, black pepper", FewerItems: 2, Versions: true,
+		LunchAt: "12:00", DinnerAt: "18:00", ShopBy: "12:00"}
 }
 
 // Never lists the foods that are never put on the grocery list.
@@ -92,6 +96,11 @@ func (s Settings) Check() error {
 	}
 	if _, err := ParseTargets(s.Targets); err != nil {
 		return err
+	}
+	for _, t := range []string{s.LunchAt, s.DinnerAt, s.ShopBy} {
+		if _, err := Clock(t); err != nil {
+			return err
+		}
 	}
 	for _, l := range []string{s.Prefer, s.Avoid} {
 		for _, f := range split(l) {
@@ -249,6 +258,9 @@ func (s *solver) alone(sl Slot, r Recipe) float64 {
 	}
 	if r.Suggested {
 		c -= 4 // give it a chance
+	}
+	if r.BeforeShopping(s.Settings, sl) {
+		c += tooEarly
 	}
 	return c
 }

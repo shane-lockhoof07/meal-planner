@@ -31,6 +31,11 @@ type page struct {
 	Writing      bool
 	WritingEnded string
 	Rewrite      *planner.VersionView
+	Prep         *planner.PrepView
+	PrepRows     []prepRow
+	PrepOf       string // on a meal's page: its recipe
+	PrepName     string
+	Calendar     planner.CalendarView
 }
 
 func (h *Handler) page(s *session, title string) page {
@@ -61,7 +66,7 @@ type slotView struct {
 
 var pages = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML} {
+	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML, "prep": prepHTML} {
 		out[name] = template.Must(template.Must(template.New(name).Funcs(funcs).Parse(layoutHTML)).Parse(body))
 	}
 	return out
@@ -153,6 +158,7 @@ const weekHTML = `{{define "body"}}
 {{if eq .Recipes 0}}
 <section><h2>No recipes yet</h2><p>Add some main courses in Mealie; about nine fill a week without repeats.</p></section>
 {{end}}
+{{if and .ShopBy (lt .Today .Week)}}<p class="notice">Shop before {{.ShopBy}}: a meal has to be started then.</p>{{end}}
 <div class="days">
 {{range .Days}}
 <section class="day{{if eq .Date $p.Today}} today{{end}}">
@@ -166,6 +172,7 @@ const weekHTML = `{{define "body"}}
       {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
     </div>
     {{if .Versions}}<div class="about">{{range .Versions}}<a href="/version/{{.ID}}">Look at the {{.Kind}} version</a>{{end}}</div>{{end}}
+    {{range .Ahead}}<div class="about"><span class="start"><b>{{.When}}</b>: {{.What}}</span></div>{{end}}
     {{if or .Minutes .Servings .Why}}<div class="about">
       {{if .Minutes}}<span{{if .OverLimit}} class="over" title="Longer than your limit for this day"{{end}}>{{.Minutes}} min{{if .OverLimit}}, longer than usual{{end}}</span>{{end}}
       {{if .Servings}}<span>{{.Servings}}</span>{{end}}
@@ -263,6 +270,10 @@ const choicesHTML = `{{define "body"}}
 {{template "list" listOf $p .Best}}
 </section>
 {{if .Rest}}<section><details><summary>All other recipes ({{len .Rest}})</summary>{{template "list" listOf $p .Rest}}</details></section>{{end}}
+{{with .PrepOf}}<section>
+<h2>Start ahead</h2>
+<p><a href="/prep/{{.}}?week={{$p.Week}}">What {{$p.PrepName}} needs before the cooking</a>: soaking, marinating and the like, with a reminder.</p>
+</section>{{end}}
 {{if .CanChange}}<section>
 <h2>The same dish, made easier</h2>
 <div class="row">
@@ -286,7 +297,7 @@ const choicesHTML = `{{define "body"}}
 <li><form method="post" action="/week/{{$p.Week}}/{{$p.Slot}}">
   <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="recipe" value="{{.ID}}">
   <div><b>{{.Name}}</b>{{if .New}} <span class="tag">New</span>{{end}}
-    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}</div></div>
+    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}{{if .Ahead}}<span>start it {{.Ahead}}</span>{{end}}</div></div>
   <button class="small" aria-label="Use {{.Name}}">Use</button>
 </form></li>
 {{else}}<li class="hint">No main courses in Mealie yet.</li>
@@ -334,6 +345,24 @@ const versionHTML = `{{define "body"}}
 {{end}}
 {{end}}`
 
+const prepHTML = `{{define "body"}}
+{{if .Week}}<p><a href="/week/{{.Week}}">← Back to the week</a></p>{{end}}
+{{with .Prep}}
+<h1>{{.Name}}: start ahead</h1>
+<section>
+<p>{{if eq .By "person"}}Somebody here wrote this down.{{else if eq .By "model"}}The model read this in the recipe.{{else}}This was found by the words of the recipe.{{end}} Correct it if it's wrong: it counts every time this is planned.</p>
+<form method="post" action="/prep/{{.RecipeID}}">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="week" value="{{$.Week}}">
+  {{range $.PrepRows}}<div class="row"><label class="wide">What to do <input name="what" maxlength="100" value="{{.What}}"></label>
+  <label>Hours it waits <input name="hours" type="number" min="0" max="72" step="any" value="{{.Hours}}"></label></div>{{end}}
+  <p class="hint">In the order you do them. Leave a line empty to remove it.</p>
+  <button>Save</button>
+</form>
+{{if eq .By "person"}}<form method="post" action="/prep/{{.RecipeID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="week" value="{{$.Week}}"><p><button class="second" name="reset" value="yes">Go by the recipe again</button></p></form>{{end}}
+</section>
+{{end}}
+{{end}}`
+
 const settingsHTML = `{{define "body"}}
 {{with .Settings}}
 <h1>Settings</h1>
@@ -347,6 +376,12 @@ const settingsHTML = `{{define "body"}}
   <label>Minutes, other weekdays <input type="number" name="reheat_min" min="0" max="600" value="{{.ReheatMin}}" required></label>
 </div>
 <p class="hint">Dinners from Sunday to Thursday are doubled, for lunch the next day. The time limits are soft; 0 is no limit.</p>
+<div class="row">
+  <label>Lunch is at <input type="time" name="lunch_at" value="{{.LunchAt}}" required></label>
+  <label>Dinner is at <input type="time" name="dinner_at" value="{{.DinnerAt}}" required></label>
+  <label>No need to shop before, on Saturday <input type="time" name="shop_by" value="{{.ShopBy}}" required></label>
+</div>
+<p class="hint">What has to soak or marinate is counted back from these, with a notification when it's time. Meals that would have to be started before the shopping are avoided.</p>
 <label>Weekly targets <input name="targets" value="{{.Targets}}" placeholder="fish>=2 dinners, red_meat<=1"></label>
 <label>Prefer <input name="prefer" value="{{.Prefer}}" placeholder="vegetables, whole_grain"></label>
 <label>Avoid <input name="avoid" value="{{.Avoid}}" placeholder="processed_meat"></label>
@@ -372,6 +407,17 @@ const settingsHTML = `{{define "body"}}
 <button>Save</button>
 </form>
 {{end}}
+{{with .Calendar}}{{if .Offered}}<section>
+<h2>Google Calendar</h2>
+{{if .SignedOut}}<p class="error">Google has signed the planner out. Connect it again.</p>{{end}}
+{{if and .Connected (not .SignedOut)}}<p>Connected by {{.By}}. What to start ahead goes in a calendar called "Meal prep", with an alert at that moment.</p>
+<form method="post" action="/calendar"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <button class="second" name="do" value="test">Try an alert</button> <button class="second" name="do" value="disconnect">Disconnect</button></form>
+<p class="hint">Share the calendar in Google with anyone else who cooks; they set their own alerts for it.</p>
+{{else}}<p>Put what has to be started ahead in a calendar of its own, with an alert at that moment.</p>
+<p><a href="/calendar/connect">Connect Google Calendar</a></p>
+<p class="hint">The planner can only use calendars made by its own Google app. It can't see your other calendars.</p>{{end}}
+</section>{{end}}{{end}}
 <section>
 <h2>Password</h2>
 <form method="post" action="/settings/password" class="narrow">
@@ -421,6 +467,7 @@ h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0
 .ahead { font-size: .9rem; margin-bottom: .6rem; } .ahead summary { font-weight: 600; cursor: pointer; } .ahead ul { margin: .3rem 0; padding-left: 1.1rem; }
 .targets { list-style: none; padding: 0; margin: 0; } .targets li { padding: .15rem 0; }
 .mark { display: inline-block; width: 1.2rem; font-weight: 700; } .ok .mark { color: var(--accent); } .miss .mark { color: var(--warn); }
+.start { color: var(--fg); } .choices button { flex: none; } .row label.wide { flex: 3 1 14rem; }
 .choices { list-style: none; padding: 0; margin: 0; } .choices li { border-top: 1px solid var(--line); padding: .55rem 0; }
 .choices form { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 details > summary { cursor: pointer; }

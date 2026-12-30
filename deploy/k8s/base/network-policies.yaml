@@ -4,7 +4,7 @@
 #   meal-planner -> postgres:5432
 #                -> Vikunja (namespace vikunja, :3456)
 #                -> Mealie (namespace mealie, :9000)
-#                -> the internet (443): ntfy.sh, recipe feeds
+#                -> the internet (443): ntfy.sh, recipe feeds, Google Calendar
 #                -> model-hub, if an overlay allows it
 #   db-backup job -> postgres:5432
 apiVersion: networking.k8s.io/v1

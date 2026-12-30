@@ -58,8 +58,16 @@ func recipe(name string, servings float64, minutes int, category string, lines .
 	return r
 }
 
-// steps are only written out for the recipe that has a version to look at.
-var steps = map[string][]string{"Chickpea curry": {
+// steps are only written out where there is something to see: a version, or
+// something to start ahead.
+var steps = map[string][]string{"Lemon chicken and farro": {
+	"Marinate the chicken in lemon juice, oil and garlic for 3 hours.",
+	"Cook the farro.",
+	"Fry the chicken with the zucchini, and serve over the farro.",
+}, "Black bean chili": {
+	"Soak the dried beans for 10 hours.",
+	"Simmer everything until the beans are soft.",
+}, "Chickpea curry": {
 	"Cook the brown rice.",
 	"Fry the chopped onion with curry spices until soft, about 8 minutes.",
 	"Add the tomato and the drained chickpeas, and simmer for 10 minutes.",
