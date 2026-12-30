@@ -444,7 +444,7 @@ const cookHTML = `{{define "body"}}
 </section>
 
 {{if .Warm}}<form method="post" action="{{if .Embedded}}{{.Here}}/here{{else}}/cook{{end}}" id="here" hidden><input type="hidden" name="csrf" value="{{$.CSRF}}"></form>{{end}}
-<button type="button" id="bubble" aria-controls="ask" aria-expanded="false" hidden>💬 Ask</button>
+<button type="button" id="bubble" aria-controls="ask" aria-expanded="false" hidden><span aria-hidden="true">💬</span> Ask</button>
 </div>
 {{end}}
 {{end}}
