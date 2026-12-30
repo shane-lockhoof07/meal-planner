@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"meal-planner/internal/mealie"
 	"meal-planner/internal/planner"
@@ -74,5 +75,49 @@ func TestTheDashboardsWeek(t *testing.T) {
 	}
 	if get("/api/recipe/a", &r); r.Lines[0].Text != "1 cod" {
 		t.Errorf("%+v", r)
+	}
+}
+
+func TestCookingInsideADashboard(t *testing.T) {
+	s := setup(t)
+	s.plan[1] = mealie.Entry{ID: 1, Date: "2026-12-17", Type: "dinner", RecipeID: "a", RecipeScale: 1}
+	s.withModel()
+	s.h.Planner.CookModel = "small"
+	now := s.h.Now()
+	path := s.h.Planner.EmbedPath("2026-12-17", "dinner", now)
+	b := &browser{s: s} // signed in nowhere
+	code, body, h := b.do("GET", path, nil)
+	if code != http.StatusOK || !strings.Contains(body, "data-embedded") || strings.Contains(body, "<header>") || strings.Contains(body, `href="/week`) {
+		t.Fatal(code, body)
+	}
+	if h.Get("X-Frame-Options") != "" || !strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors http: https:") {
+		t.Error("it can't be shown in a dashboard:", h)
+	}
+	proof := strings.Split(path, "/")[3]
+	for _, bad := range []string{
+		strings.Replace(path, "dinner", "lunch", 1), strings.Replace(path, "12-17", "12-18", 1),
+		strings.Replace(path, proof, "x", 1), strings.Replace(path, "/in/1", "/in/9", 1),
+		s.h.Planner.EmbedPath("2026-12-17", "dinner", now.Add(-37*time.Hour)),
+	} {
+		if code, _, _ := b.do("GET", bad, nil); code != http.StatusForbidden {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, _, h := b.do("POST", path, url.Values{"csrf": {proof}, "do": {"undo"}}); code != http.StatusSeeOther || !strings.HasPrefix(h.Get("Location"), path) {
+		t.Error(code, h)
+	}
+	if code, _, _ := b.do("POST", path, url.Values{"csrf": {"x"}, "do": {"serves"}, "serves": {"6"}}); code != http.StatusForbidden {
+		t.Error("a form from elsewhere:", code)
+	}
+	if code, _, _ := b.do("POST", path+"/here", url.Values{"csrf": {proof}}); code != http.StatusNoContent {
+		t.Error(code)
+	}
+	s.h.Wait()
+	// The proof is for that page and nothing else, and the others stay unframed.
+	if code, _, h := b.do("GET", "/cook/2026-12-17/dinner", nil); code != http.StatusSeeOther || h.Get("X-Frame-Options") != "DENY" {
+		t.Error(code, h)
+	}
+	if _, _, h := s.signIn().do("GET", "/cook/2026-12-17/dinner", nil); !strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Error(h)
 	}
 }

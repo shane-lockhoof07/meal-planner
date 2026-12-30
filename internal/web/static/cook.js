@@ -1,5 +1,5 @@
-// Beside the stove: one step at a time, a screen that stays on, timers, and
-// questions without losing your place. What is ticked, the step and the timers
+// Beside the stove: ingredients and steps to tick off, a screen that stays on,
+// timers, and questions in a window over the recipe. What is ticked and the timers
 // are kept on this phone, so a reload or a dead battery doesn't lose them.
 "use strict";
 (() => {
@@ -9,7 +9,7 @@
   const $$ = (q, from) => [...(from || root).querySelectorAll(q)];
 
   const key = "cook:" + root.dataset.key;
-  let state = { tab: "things", step: 1, ticks: [], timers: [] };
+  let state = { ticks: [], done: [], timers: [] };
   try {
     state = Object.assign(state, JSON.parse(localStorage.getItem(key)));
     // Meals from before are over.
@@ -21,39 +21,40 @@
   const save = () => { try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* as above */ } };
 
   // ---- what is on the screen
+  let asking = false; // the window with questions is open
   const steps = () => $$(".step");
+  // The step they are at: the one after the last that is done, or else the one
+  // in front of them. 0: still at the ingredients.
+  const at = () => {
+    const all = steps().map((s) => Number(s.dataset.step));
+    if (state.done.length) return Math.min(Math.max(...state.done) + 1, all.length);
+    return steps().filter((s) => s.getBoundingClientRect().top < window.innerHeight * 0.55).length;
+  };
   const show = () => {
-    const n = steps().length;
-    state.step = Math.min(Math.max(state.step, 1), Math.max(n, 1));
-    for (const t of ["things", "steps", "ask"]) {
-      $("#" + t).hidden = t !== state.tab;
-      $(`[data-tab=${t}]`).setAttribute("aria-selected", t === state.tab);
-    }
-    steps().forEach((s) => { s.hidden = Number(s.dataset.step) !== state.step; });
+    steps().forEach((s) => { s.classList.toggle("over", state.done.includes(Number(s.dataset.step))); });
+    $$(".stephead label").forEach((l) => { l.hidden = false; });
+    $$("[data-done]").forEach((b) => { b.checked = state.done.includes(Number(b.dataset.done)); });
     $$("[data-timer]").forEach((b) => { b.hidden = false; });
     $$("[data-tick]").forEach((b) => { b.checked = state.ticks.includes(b.dataset.tick); });
-    $$("[name=step]").forEach((i) => { i.value = started() ? state.step : 0; });
-    const back = $("[data-go='-1']"), next = $("[data-go='1']");
-    $(".cookbar").hidden = state.tab === "ask" || !n;
-    back.hidden = state.tab === "things";
-    back.textContent = state.step === 1 ? "Ingredients" : "Back";
-    next.textContent = state.tab === "things" ? (started() ? "Back to step " + state.step : "Start cooking") : state.step === n ? "Done" : "Next";
-    $("#where").hidden = state.tab !== "steps";
-    $("#where").textContent = state.step + " / " + n;
-    if (state.tab === "ask") $("[data-tab=ask]").classList.remove("news");
+    $("#ask").hidden = !asking;
+    $("#shut").hidden = false;
+    $("#bubble").hidden = asking;
+    $("#bubble").setAttribute("aria-expanded", asking);
+    if (asking) $("#bubble").classList.remove("news");
     save();
   };
-  const started = () => state.begun === true;
-  const go = (tab, step) => {
-    const moved = tab !== state.tab || (step && step !== state.step);
-    state.tab = tab;
-    if (step) state.step = step;
-    if (tab === "steps") state.begun = true;
+  const ask = (open) => {
+    asking = open;
     show();
-    if (moved) window.scrollTo(0, 0);
-    if (tab === "ask") toEnd();
+    if (open) toEnd(); else $("#bubble").focus({ preventScroll: true });
   };
-  const toEnd = () => { const last = $("#chat").lastElementChild; if (last) last.scrollIntoView({ block: "nearest" }); };
+  const toEnd = () => { const c = $("#chat"); c.scrollTop = c.scrollHeight; };
+  // The keyboard covers the bottom of the page: stay above it.
+  if (window.visualViewport) {
+    const lift = () => { const v = window.visualViewport; $("#ask").style.bottom = Math.max(0, window.innerHeight - v.height - v.offsetTop) + "px"; };
+    window.visualViewport.addEventListener("resize", lift);
+    window.visualViewport.addEventListener("scroll", lift);
+  }
 
   // ---- the screen stays on while this page is in front
   let lock = null;
@@ -117,6 +118,9 @@
     if (!fresh) throw new Error("not the page");
     const typed = $("#askform [name=text]"), had = typed && typed.value, before = $$(".turn.said").length;
     const focused = typed && document.activeElement === typed;
+    // What they are reading stays where it is, also when lines above it change.
+    const reads = $$(".step, #things li").findIndex((x) => x.getBoundingClientRect().bottom > 120), old = $$(".step, #things li")[reads];
+    const mark = old && old.dataset.step, top = old && old.getBoundingClientRect().top;
     for (const id of ["things", "steps", "ask"]) $("#" + id).replaceWith(document.importNode($("#" + id, fresh), true));
     $(".cookhead").replaceWith(document.importNode($(".cookhead", fresh), true));
     const wrong = $("main > .error", page.body);
@@ -125,7 +129,9 @@
     if (input && had) input.value = had;
     if (input && focused) input.focus();
     show();
-    if (state.tab === "ask") toEnd(); else if ($$(".turn.said").length > before) $("[data-tab=ask]").classList.add("news");
+    const same = mark && $(`[data-step="${mark}"]`);
+    if (same) window.scrollBy(0, same.getBoundingClientRect().top - top);
+    if (asking) toEnd(); else if ($$(".turn.said").length > before) $("#bubble").classList.add("news");
     wait();
   };
   const wait = () => {
@@ -145,43 +151,49 @@
     if (!form.matches("[data-live]")) return;
     ev.preventDefault();
     const body = new URLSearchParams(new FormData(form));
+    body.set("step", at());
     if (ev.submitter && ev.submitter.name) body.set(ev.submitter.name, ev.submitter.value);
     const asks = body.get("do") === "ask", input = asks && $("#askform [name=text]");
-    if (asks && $("#ask").hasAttribute("data-waiting")) { go("ask"); return; }
+    if (asks && $("#ask").hasAttribute("data-waiting")) { ask(true); return; }
     $$("button", form).forEach((b) => { b.disabled = true; });
     trouble("");
     try {
       const r = await fetch(form.getAttribute("action"), { method: "POST", body });
       if (!r.ok) throw new Error((await r.text()).slice(0, 200));
       const text = await r.text();
-      if (asks) { if (input && form.id === "askform") input.value = ""; state.tab = "ask"; }
+      if (asks) { if (input && form.id === "askform") input.value = ""; asking = true; }
       put(text);
     } catch (e) {
-      trouble(e instanceof TypeError ? "The planner can't be reached. Is Tailscale on?" : e.message || "That didn't work. Try again.");
+      trouble(e instanceof TypeError ? "The planner can't be reached. Check the Wi-Fi, or Tailscale." : e.message || "That didn't work. Try again.");
       $$("button", form).forEach((b) => { b.disabled = false; });
     }
   });
 
+  // Inside a dashboard, that closes the window around this page.
+  const embedded = root.hasAttribute("data-embedded") && window.parent !== window;
+  const tell = (what) => window.parent.postMessage("meals:" + what, "*"); // nothing in it to keep from anybody
+  const leave = () => { if (embedded) tell("close"); else location.href = $(".close").href; };
+
   root.addEventListener("click", (ev) => {
+    if (embedded && ev.target.closest(".close")) { ev.preventDefault(); leave(); return; }
     awake();
     allowSound();
-    const tab = ev.target.closest("[data-tab]"), move = ev.target.closest("[data-go]"), timer = ev.target.closest("[data-timer]");
-    if (tab) go(tab.dataset.tab);
+    const timer = ev.target.closest("[data-timer]");
+    if (ev.target.closest("#bubble")) ask(true);
+    else if (ev.target.closest("#shut")) ask(false);
     else if (timer) {
-      state.timers.push({ id: Date.now(), step: state.step, label: timer.dataset.label, ends: Date.now() + timer.dataset.timer * 1000 });
+      state.timers.push({ id: Date.now(), step: Number(timer.closest(".step").dataset.step), label: timer.dataset.label, ends: Date.now() + timer.dataset.timer * 1000 });
       save();
       tick();
-      $("#timers").scrollIntoView({ block: "nearest" });
-    } else if (move) {
-      const n = Number(move.dataset.go);
-      if (state.tab === "things") go("steps", started() ? state.step : 1);
-      else if (n < 0 && state.step === 1) go("things");
-      else if (n > 0 && state.step === steps().length) location.href = $(".close").href;
-      else go("steps", state.step + n);
     }
   });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && asking) ask(false); });
   root.addEventListener("change", (ev) => {
-    const t = ev.target.dataset.tick;
+    const t = ev.target.dataset.tick, step = Number(ev.target.dataset.done);
+    if (step) {
+      state.done = state.done.filter((x) => x !== step).concat(ev.target.checked ? [step] : []);
+      show();
+    }
     if (!t) return;
     state.ticks = state.ticks.filter((x) => x !== t).concat(ev.target.checked ? [t] : []);
     save();
@@ -197,9 +209,12 @@
   document.addEventListener("visibilitychange", present);
 
   document.body.classList.add("scripted");
-  $(".tabs").hidden = false;
+  $("#dims").hidden = "wakeLock" in navigator;
+  if (embedded) tell("ready");
   show();
   tick();
   wait();
   awake();
+  // Back again: to where they were.
+  if (state.done.length && window.scrollY === 0) { const next = $(`[data-step="${at()}"]`); if (next) next.scrollIntoView(); }
 })();

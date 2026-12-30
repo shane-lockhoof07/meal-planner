@@ -39,7 +39,8 @@ type BoardMeal struct {
 	Serves   string         `json:"serves,omitempty"`
 	Picture  string         `json:"picture,omitempty"`
 	Large    string         `json:"picture_large,omitempty"`
-	Cook     string         `json:"cook,omitempty"` // the page to cook it from
+	Cook     string         `json:"cook,omitempty"`  // the page to cook it from
+	Embed    string         `json:"embed,omitempty"` // the same to show inside a dashboard, without signing in
 	Facts    map[string]int `json:"facts,omitempty"`
 	New      bool           `json:"new,omitempty"`
 	Why      string         `json:"why,omitempty"`
@@ -102,6 +103,27 @@ func (p *Planner) PicturePath(r mealie.Recipe, large bool) string {
 
 // PictureProof reports whether a proof is good for a recipe's picture.
 func (p *Planner) PictureProof(id, proof string) bool { return p.Keys.Signed(pictureUse, id, proof) }
+
+// embedUse is what the proof in an embedded page's address is for.
+const embedUse = "cook"
+
+// embedLasts: a dashboard asks for the week every few minutes, so this only
+// has to outlast an evening.
+const embedLasts = 36 * time.Hour
+
+// EmbedPath is where a dashboard can show the page to cook a meal from. A page
+// inside another site's has no sign-in, so the address carries a proof. It is
+// good for that one meal, for a day and a half.
+func (p *Planner) EmbedPath(date, meal string, now time.Time) string {
+	until := strconv.FormatInt(now.Truncate(time.Hour).Add(embedLasts).Unix(), 10)
+	return "/in/" + until + "/" + p.Keys.Sign(embedUse, date+"/"+meal+"/"+until) + "/cook/" + date + "/" + meal
+}
+
+// EmbedProof reports whether such an address is one of ours, and still good.
+func (p *Planner) EmbedProof(date, meal, until, proof string, now time.Time) bool {
+	t, err := strconv.ParseInt(until, 10, 64)
+	return err == nil && now.Unix() < t && p.Keys.Signed(embedUse, date+"/"+meal+"/"+until, proof)
+}
 
 func perServing(n *mealie.Nutrition) map[string]int {
 	if n == nil {
@@ -182,6 +204,7 @@ func (p *Planner) Board(ctx context.Context, date string, now time.Time) (Board,
 		m.Swaps = swaps[e.Date+"/"+e.Type+"/"+r.ID]
 		if e.Type == "lunch" || e.Type == "dinner" {
 			m.Cook = "/open/cook/" + e.Date + "/" + e.Type
+			m.Embed = p.EmbedPath(e.Date, e.Type, now)
 		}
 		if inSlot {
 			s := plan.Slots[i]
