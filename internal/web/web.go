@@ -174,6 +174,8 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /settings/password", h.auth(h.password))
 	m.HandleFunc("GET /api/today", h.today)
 	m.HandleFunc("GET /api/meals", h.meals)
+	m.HandleFunc("GET /api/meals/recipes", h.mealRecipes)
+	m.HandleFunc("GET /api/meals/recipes/{recipe}", h.mealRecipe)
 	m.HandleFunc("GET /api/week", h.boardWeek)
 	m.HandleFunc("GET /api/recipe/{recipe}", h.boardRecipe)
 }
@@ -738,6 +740,24 @@ func (h *Handler) meals(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"meals": out})
+}
+
+// mealRecipes is every recipe by name, and mealRecipe one with its ingredients,
+// for a food diary to log what was not planned.
+func (h *Handler) mealRecipes(w http.ResponseWriter, r *http.Request) {
+	if !h.reader(w, r) {
+		return
+	}
+	out, err := h.Planner.FeedRecipes(r.Context())
+	h.board(w, map[string]any{"recipes": out}, err)
+}
+
+func (h *Handler) mealRecipe(w http.ResponseWriter, r *http.Request) {
+	if !h.reader(w, r) {
+		return
+	}
+	out, err := h.Planner.FeedRecipe(r.Context(), r.PathValue("recipe"))
+	h.board(w, out, err)
 }
 
 func (h *Handler) today(w http.ResponseWriter, r *http.Request) {

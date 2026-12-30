@@ -39,7 +39,7 @@ func (h *Handler) board(w http.ResponseWriter, v any, err error) {
 	case errors.Is(err, mealie.ErrNotFound):
 		http.Error(w, "there is no such recipe", http.StatusNotFound)
 	case err != nil:
-		h.Log.Error("a dashboard's request", "err", err)
+		h.Log.Error("another app's request", "err", err)
 		http.Error(w, "unavailable", http.StatusBadGateway)
 	default:
 		w.Header().Set("Content-Type", "application/json")
