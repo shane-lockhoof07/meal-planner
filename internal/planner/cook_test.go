@@ -43,7 +43,7 @@ const chickpeas = `{"answer":"Use chickpeas.","changes":[{"action":"replace","li
 
 func TestASwapIsOfferedWithItsSteps(t *testing.T) {
 	c, sent := soup(), [][]modelhub.Message{}
-	c.body.Chat = []CookTurn{{You: true, Text: "I forgot the lentils"}}
+	c.body.Chat = []CookTurn{{You: true, Text: "Would chickpeas do for the lentils?"}}
 	turn, err := c.reply(context.Background(), plan.Defaults(), 2, says(&sent, chickpeas))
 	if err != nil || turn.Offer == nil {
 		t.Fatal(turn, err)
@@ -51,7 +51,7 @@ func TestASwapIsOfferedWithItsSteps(t *testing.T) {
 	if !strings.Contains(sent[0][0].Content, "1. 3 cups red lentils") || !strings.Contains(sent[0][0].Content, "1.5 times") {
 		t.Error("the model isn't told tonight's amounts:", sent[0][0].Content)
 	}
-	if q := sent[0][1].Content; !strings.Contains(q, "step 2 of 3") || !strings.Contains(q, "forgot the lentils") {
+	if q := sent[0][1].Content; !strings.Contains(q, "step 2 of 3") || !strings.Contains(q, "Would chickpeas do") {
 		t.Error(q)
 	}
 	got := turn.Offer.Result
@@ -72,7 +72,7 @@ func TestASwapIsOfferedWithItsSteps(t *testing.T) {
 
 func TestAForgottenStepIsAskedForAndThenRemarkedOn(t *testing.T) {
 	c, sent := soup(), [][]modelhub.Message{}
-	c.body.Chat = []CookTurn{{You: true, Text: "no lentils"}}
+	c.body.Chat = []CookTurn{{You: true, Text: "Would chickpeas do for the lentils?"}}
 	bare := `{"answer":"Use chickpeas.","changes":[{"action":"replace","line":1,"quantity":3,"unit":"can","food":"chickpeas","note":"","why":""}],"steps":[]}`
 	turn, err := c.reply(context.Background(), plan.Defaults(), 0, says(&sent, bare, bare, bare))
 	if err != nil || turn.Offer == nil || len(sent) != 3 {

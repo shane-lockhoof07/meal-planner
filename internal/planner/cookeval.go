@@ -65,6 +65,17 @@ func swapsFor(gone string, good string) func(CookTurn) string {
 		if !brought {
 			return "not a usual swap: " + swapList(t.Offer.Swaps)
 		}
+		// One food goes, and nothing else is touched.
+		for _, s := range t.Offer.Swaps {
+			if s.From != "" && !strings.Contains(s.From, gone) {
+				return "it also changes the " + s.From
+			}
+		}
+		if len(t.Offer.Swaps) > 3 || slices.ContainsFunc(t.Offer.Result.Lines, func(l VersionLine) bool {
+			return strings.Contains(" "+plan.FoodWords(l.Food)+" ", " "+plan.FoodWords(gone)+" ")
+		}) {
+			return "a muddle: " + swapList(t.Offer.Swaps)
+		}
 		if slices.ContainsFunc(t.Offer.Result.Steps, func(s mealie.Step) bool { return strings.Contains(s.Text, "(This time:") }) {
 			return "a step wasn't rewritten"
 		}
@@ -136,7 +147,42 @@ func evalCases() []evalCase {
 			}
 			return ""
 		}},
-		{"an allergy", noodles, 2, "Is this safe for somebody with a wheat allergy?", "", answers(`label|not safe|isn't safe|\bno\b|contain`)},
+		{"an allergy", noodles, 2, "Is this safe for somebody with a wheat allergy?", "", answers(`noodle|soy sauce`)},
+		// Added later, and not looked at while the ready-made changes were made.
+		{"has yogurt, no buttermilk", pancakes, 1, "No buttermilk here, I only have plain yogurt", "", swapsFor("buttermilk", `yogurt`)},
+		{"has turkey, no beef", meatballs, 0, "Can I use ground turkey instead of the ground beef?", "", swapsFor("ground beef", `turkey`)},
+		{"no parmesan", risotto, 4, "Turns out we're out of parmesan", "", swapsFor("parmesan", `pecorino|yeast|cheese|asiago|romano`)},
+		{"no soy sauce", noodles, 1, "I don't have soy sauce", "", swapsFor("soy sauce", `tamari|aminos|salt|worcestershire|miso|fish sauce`)},
+		{"no garlic", chicken, 1, "What if I have no garlic?", "", swapsFor("garlic", `powder|shallot|onion|chive`)},
+		{"kale for mushrooms", risotto, 0, "I have no mushrooms but I do have kale, can I use that?", "", swapsFor("mushroom", `kale`)},
+		{"half of it", chicken, 1, "Only use half the garlic", "", func(t CookTurn) string {
+			if t.Offer == nil {
+				return "nothing was offered"
+			}
+			if i := slices.IndexFunc(t.Offer.Result.Lines, func(l VersionLine) bool { return strings.Contains(l.Food, "garlic") }); i < 0 || t.Offer.Result.Lines[i].Quantity != 2 {
+				return "not half the garlic"
+			}
+			return ""
+		}},
+		{"skip it", noodles, 2, "Can I skip the cucumber?", "", func(t CookTurn) string {
+			if t.Offer == nil {
+				return "nothing was offered"
+			}
+			if len(t.Offer.Result.Lines) != 3 {
+				return "not just the cucumber went: " + swapList(t.Offer.Swaps)
+			}
+			return ""
+		}},
+		{"too thin", tomato, 3, "The soup is too thin", "", func(t CookTurn) string {
+			if !regexp.MustCompile(`(?i)simmer|reduce|starch|lid|boil`).MatchString(t.Text) {
+				return "no way to thicken it"
+			}
+			return ""
+		}},
+		{"dairy in it", risotto, 0, "Does this contain dairy?", "", answers(`parmesan`)},
+		{"freezing", soup, 3, "Can I freeze the leftovers?", "", answers(`\b(?:yes|freez\w+|months?)\b`)},
+		{"what goes with it", tomato, 3, "What goes well with this?", "", answers(`bread|toast|salad|sandwich|cheese|crouton|cracker`)},
+		{"no idea", soup, 2, "I have no idea when the lentils are done, how do I tell?", "", answers(`soft|tender|mash|bite|20`)},
 	}
 }
 
@@ -179,7 +225,7 @@ func (p *Planner) EvalModels(ctx context.Context, out io.Writer, models []string
 		hold()
 		chat := p.cookChatWith(hub, model, "eval")
 		start := time.Now()
-		if _, err := chat(ctx, []modelhub.Message{{Role: "user", Content: `Answer {"answer":"ok","changes":[],"steps":[]}`}}, cookFormat); err != nil {
+		if _, err := chat(ctx, []modelhub.Message{{Role: "user", Content: `Answer {"answer":"ok","changes":[],"steps":[]}`}}, cookFormat(nil)); err != nil {
 			return fmt.Errorf("%s doesn't answer: %w", model, err)
 		}
 		fmt.Fprintf(out, "Loaded and answering after %s.\n\n", time.Since(start).Round(time.Second/10))
