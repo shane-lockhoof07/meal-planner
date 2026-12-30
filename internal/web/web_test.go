@@ -71,6 +71,8 @@ func (s *site) other(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/api/media/"):
 		w.Header().Set("Content-Type", "image/webp")
 		io.WriteString(w, "a picture")
+	case p == "/api/recipes/gone":
+		w.WriteHeader(http.StatusNotFound)
 	case strings.HasPrefix(p, "/api/recipes/"):
 		reply(name(strings.TrimPrefix(p, "/api/recipes/")))
 	case strings.HasSuffix(p, "/projects"):
@@ -381,6 +383,36 @@ func TestTheMealsFeed(t *testing.T) {
 		if code, _ := get("/api/meals" + q); code != http.StatusBadRequest {
 			t.Errorf("%q: %d", q, code)
 		}
+	}
+}
+
+func TestADiaryFindsRecipesThatWereNotPlanned(t *testing.T) {
+	s := setup(t)
+	token := NewToken()
+	if err := s.h.Store.SetReader(context.Background(), "diary", HashToken(token)); err != nil {
+		t.Fatal(err)
+	}
+	b := &browser{s: s}
+	get := func(path string, v any) int {
+		code, body, _ := b.do("GET", path, nil, "Authorization", "Bearer "+token)
+		_ = json.Unmarshal([]byte(body), v)
+		return code
+	}
+	for _, path := range []string{"/api/meals/recipes", "/api/meals/recipes/a"} {
+		if code, _, _ := b.do("GET", path, nil); code != http.StatusUnauthorized {
+			t.Errorf("%s is open without a token: %d", path, code)
+		}
+	}
+	var list struct{ Recipes []planner.FeedRecipe }
+	if code := get("/api/meals/recipes", &list); code != http.StatusOK || len(list.Recipes) != 11 || list.Recipes[0].Name != "Dish <a>" || list.Recipes[0].Ingredients != nil {
+		t.Errorf("%d %+v", code, list)
+	}
+	var one planner.FeedRecipe
+	if code := get("/api/meals/recipes/a", &one); code != http.StatusOK || one.ID != "a" || one.Servings != 4 || len(one.Ingredients) != 1 || one.Ingredients[0].Food != "cod" || one.Ingredients[0].N != 1 {
+		t.Errorf("%d %+v", code, one)
+	}
+	if code := get("/api/meals/recipes/gone", &one); code != http.StatusNotFound {
+		t.Errorf("a recipe that is not there: %d", code)
 	}
 }
 

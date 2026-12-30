@@ -3,6 +3,7 @@ package planner
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,6 +96,57 @@ func (p *Planner) Meals(ctx context.Context, from, to string) ([]FeedMeal, error
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// FeedRecipe is one of the household's recipes, planned or not. Ingredients are
+// only there when a single one is asked for.
+type FeedRecipe struct {
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	Tags        []string         `json:"tags"`
+	Servings    float64          `json:"servings"` // as in FeedMeal
+	Ingredients []FeedIngredient `json:"ingredients,omitempty"`
+}
+
+func feedRecipe(r mealie.Recipe) FeedRecipe {
+	out := FeedRecipe{ID: r.ID, Name: r.Name, Tags: []string{}, Servings: r.Servings}
+	for _, t := range slices.Concat(r.Categories, r.Tags) {
+		out.Tags = append(out.Tags, t.Name)
+	}
+	return out
+}
+
+// FeedRecipes lists every recipe, for another app to search. Reading each one's
+// ingredients too would take a request to Mealie for every recipe.
+func (p *Planner) FeedRecipes(ctx context.Context) ([]FeedRecipe, error) {
+	token, err := p.mealieToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all, err := p.Mealie.Recipes(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	out := []FeedRecipe{}
+	for _, r := range all {
+		out = append(out, feedRecipe(r))
+	}
+	return out, nil
+}
+
+// FeedRecipe is one recipe with its ingredients.
+func (p *Planner) FeedRecipe(ctx context.Context, id string) (FeedRecipe, error) {
+	token, err := p.mealieToken(ctx)
+	if err != nil {
+		return FeedRecipe{}, err
+	}
+	r, err := p.Mealie.Recipe(ctx, token, id)
+	if err != nil {
+		return FeedRecipe{}, err
+	}
+	out := feedRecipe(r)
+	out.Ingredients, err = p.feedLines(ctx, token, r, 1, 0)
+	return out, err
 }
 
 // feedLines lists a recipe's ingredients, and those of recipes used in it.
