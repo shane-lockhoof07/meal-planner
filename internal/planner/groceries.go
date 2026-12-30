@@ -89,7 +89,13 @@ func (p *Planner) groceriesNotice(ctx context.Context, now time.Time) error {
 	if _, proj, err := p.project(ctx, p.GroceriesProject); err == nil && link != "" {
 		link = p.projectLink(proj.ID)
 	}
-	return p.notifyAll(ctx, "groceries", week, "The grocery list is ready", fmt.Sprintf("%d items for next week.", items), link)
+	msg := fmt.Sprintf("%d items for next week.", items)
+	if tasks, err := p.weekPreps(ctx, week, now.Location()); err != nil {
+		p.Log.Warn("when to have shopped by", "err", err)
+	} else if t := shopBefore(tasks, week); t != nil {
+		msg += " Shop before " + t.When() + ": " + t.Meal + " needs a head start."
+	}
+	return p.notifyAll(ctx, "groceries", week, "The grocery list is ready", msg, link)
 }
 
 // GroceryList works out the week's list without writing it anywhere.

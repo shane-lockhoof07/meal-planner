@@ -18,6 +18,12 @@
     {"name": "week", "route": "/", "files": ["internal/planner/view.go"], "wide": true},
     {"name": "choices", "route": "/", "files": ["internal/planner/view.go"], "click": "css=a[href$=\"/tue-dinner\"]", "wide": true},
     {"name": "version", "route": "/version/1", "files": ["internal/web/versions.go", "internal/planner/versions.go"], "wide": true},
+    {"name": "start-ahead", "route": "/prep/lemon-chicken-and-farro", "files": ["internal/web/prep.go", "internal/planner/prep.go"]},
+    {"name": "cook", "route": "/cook/recipe/chickpea-curry", "files": ["internal/web/cook.go", "internal/web/static/cook.js", "internal/planner/cook.go", "internal/planner/cooktext.go"], "click": "Start cooking"},
+    {"name": "cook-ask", "route": "/cook/recipe/chickpea-curry", "files": ["internal/web/cook.go", "internal/web/static/cook.js", "internal/planner/cookask.go"], "click": "Ask"},
+    {"name": "recipes", "route": "/recipes", "files": ["internal/web/recipes.go", "internal/planner/recipes.go"], "wide": true},
+    {"name": "recipe", "route": "/recipe/chickpea-curry", "files": ["internal/web/recipes.go", "internal/planner/recipes.go"]},
+    {"name": "recipe-edit", "route": "/recipe/chickpea-curry/edit", "files": ["internal/web/recipes.go", "internal/planner/recipes.go"]},
     {"name": "settings", "route": "/settings"},
     {"name": "sign-in", "route": "/login"}
   ]

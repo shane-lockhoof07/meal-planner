@@ -41,7 +41,7 @@ var units = map[string]bool{"pound": true, "cup": true, "ounce": true, "can": tr
 func recipe(name string, servings float64, minutes int, category string, lines ...string) mealie.Recipe {
 	slug := strings.ReplaceAll(strings.ToLower(name), " ", "-")
 	r := mealie.Recipe{ID: slug, Slug: slug, Name: name, Servings: servings, TotalTime: fmt.Sprintf("%d minutes", minutes),
-		UpdatedAt: "1", Categories: []mealie.Organizer{{Name: category, Slug: strings.ToLower(category)}}}
+		UpdatedAt: "1", Image: "1", Categories: []mealie.Organizer{{Name: category, Slug: strings.ToLower(category)}}}
 	for _, l := range lines {
 		amount, food, _ := strings.Cut(l, " ")
 		in := mealie.Ingredient{Quantity: new(float64), Display: l, OriginalText: l}
@@ -52,19 +52,38 @@ func recipe(name string, servings float64, minutes int, category string, lines .
 		in.Food = &mealie.Food{ID: strings.ReplaceAll(food, " ", "-"), Name: food}
 		r.Ingredients = append(r.Ingredients, in)
 	}
-	for _, s := range steps[name] {
+	todo := steps[name]
+	if todo == nil {
+		first := r.Ingredients[0].Food.Name
+		todo = []string{"Wash and cut the vegetables, and get the rest out.", fmt.Sprintf("Cook the %s until it's done, about %d minutes.", first, max(minutes-15, 5)), "Add everything else, and cook it through for 5 to 10 minutes.", "Taste, season and serve."}
+	}
+	for _, s := range todo {
 		r.Instructions = append(r.Instructions, mealie.Step{Text: s})
 	}
 	return r
 }
 
-// steps are only written out for the recipe that has a version to look at.
-var steps = map[string][]string{"Chickpea curry": {
+// steps are written out where there is something to see: a version, something
+// to start ahead, or a swap while cooking.
+var steps = map[string][]string{"Lemon chicken and farro": {
+	"Marinate the chicken in lemon juice, oil and garlic for 3 hours.",
+	"Cook the farro.",
+	"Fry the chicken with the zucchini, and serve over the farro.",
+}, "Black bean chili": {
+	"Soak the dried beans for 10 hours.",
+	"Simmer everything until the beans are soft.",
+}, "Chickpea curry": {
 	"Cook the brown rice.",
 	"Fry the chopped onion with curry spices until soft, about 8 minutes.",
 	"Add the tomato and the drained chickpeas, and simmer for 10 minutes.",
 	"Stir in the spinach until it wilts, and serve over the rice.",
 }}
+
+// noSpinach is an answer while cooking the chickpea curry, as a model might
+// write it.
+const noSpinach = `{"answer":"Use kale instead. It's a bit chewier and more bitter, so slice it thin and give it a few minutes longer.",
+"changes":[{"action":"replace","line":3,"quantity":4,"unit":"ounce","food":"kale","note":"stems out, sliced thin","why":"It does the same for the colour and holds up in the sauce."}],
+"steps":[{"step":4,"text":"Stir in the kale and cook for 5 minutes until it's tender, then serve over the rice."}]}`
 
 // curry is a version as a model might write it: the demo has no model.
 var curry = planner.Rewrite{Minutes: 15,

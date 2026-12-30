@@ -54,6 +54,9 @@ func Breaks(st Settings, before, after []*Recipe) []string {
 		if l := st.Limit(Slots[i]); l > 0 && r.Minutes > l {
 			out = append(out, fmt.Sprintf("%s takes %d minutes, and %s has %d at most", r.Name, r.Minutes, name, l))
 		}
+		if r.BeforeShopping(st, Slots[i]) {
+			out = append(out, fmt.Sprintf("%s for %s has to be started before the shopping is done", r.Name, name))
+		}
 		// Moving a meal within the week doesn't make it more of a repeat.
 		if r.DaysAgo > 0 && r.DaysAgo <= RepeatDays && !planned(before, r.Dish()) {
 			out = append(out, fmt.Sprintf("%s was eaten %d days before this week", r.Name, r.DaysAgo))
@@ -101,7 +104,7 @@ func off(t Target, n int) int {
 var (
 	dairy = words(`milk|butter|cream|cheese|yogurt|yoghurt|mozzarella|parmesan|feta|cheddar|ricotta|ghee|half-and-half|creme fraiche|mascarpone|halloumi|paneer|queso`)
 	// These have the word in them and no dairy.
-	notDairy = words(`coconut milk|coconut cream|almond milk|oat milk|soy milk|peanut butter|almond butter|cashew butter|butternut squash|butter lettuce|butter bean|cream of tartar`)
+	notDairy = words(`coconut milk|coconut cream|coconut yogurt|coconut yoghurt|seed butter|almond milk|oat milk|soy milk|peanut butter|almond butter|cashew butter|butternut squash|butter lettuce|butter bean|cream of tartar`)
 	// Meat and fish that no weekly target counts.
 	otherMeat = words(`gelatin|lard|suet|tallow|worcestershire|meat|meatball|rabbit|goose|liver`)
 	otherFish = words(`oyster|octopus|calamari|crawfish|crayfish|monkfish|flounder|caviar`)
@@ -111,6 +114,7 @@ var (
 	oyster   = words(`oyster`)
 	wheat    = words(`wheat|flour|bread|breadcrumb|panko|pasta|spaghetti|penne|linguine|fettuccine|macaroni|rigatoni|orzo|couscous|noodle|flour tortilla|bun|pita|naan|bulgur|farro|barley|seitan|gnocchi|cracker|soy sauce`)
 	soyFoods = words(`soy|soy sauce|tamari|tofu|tempeh|edamame|miso`)
+	sesame   = words(`sesame|tahini|hummus|halva`)
 	berries  = words(`berry|berries|strawberry|strawberries|blueberry|blueberries|raspberry|raspberries|blackberry|blackberries|cranberry|cranberries`)
 )
 
@@ -149,6 +153,8 @@ func (r Recipe) HasFood(food string) bool {
 		})
 	case "nut":
 		return anyOf(nuts)
+	case "sesame":
+		return anyOf(sesame)
 	case "berry":
 		return anyOf(berries)
 	case "shellfish":

@@ -31,6 +31,17 @@ type page struct {
 	Writing      bool
 	WritingEnded string
 	Rewrite      *planner.VersionView
+	Prep         *planner.PrepView
+	PrepRows     []prepRow
+	PrepOf       string // on a meal's page: its recipe
+	PrepName     string
+	Calendar     planner.CalendarView
+	Cook         *cookPage
+
+	Query  string
+	Cards  []planner.RecipeCard
+	Recipe *planner.RecipeView
+	Text   *planner.RecipeText
 }
 
 func (h *Handler) page(s *session, title string) page {
@@ -61,7 +72,8 @@ type slotView struct {
 
 var pages = func() map[string]*template.Template {
 	out := map[string]*template.Template{}
-	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML} {
+	for name, body := range map[string]string{"login": loginHTML, "week": weekHTML, "choices": choicesHTML, "settings": settingsHTML, "version": versionHTML, "prep": prepHTML, "cook": cookHTML,
+		"recipes": recipesHTML, "recipe": recipeHTML, "edit": editHTML} {
 		out[name] = template.Must(template.Must(template.New(name).Funcs(funcs).Parse(layoutHTML)).Parse(body))
 	}
 	return out
@@ -78,10 +90,10 @@ func (h *Handler) render(w http.ResponseWriter, status int, name string, p page)
 	}
 	out := b.Bytes()
 	if h.Prefix != "" {
-		// The templates write this page's own links as href="/..." and
-		// action="/..."; text from elsewhere is escaped, so its quotes
+		// The templates write this page's own links as href="/...",
+		// action="/..." and src="/..."; text from elsewhere is escaped, so its quotes
 		// can't look like that.
-		for _, a := range []string{`href="/`, `action="/`} {
+		for _, a := range []string{`href="/`, `action="/`, `src="/`} {
 			out = bytes.ReplaceAll(out, []byte(a), []byte(a[:len(a)-1]+h.Prefix+"/"))
 		}
 	}
@@ -91,7 +103,8 @@ func (h *Handler) render(w http.ResponseWriter, status int, name string, p page)
 }
 
 // The pages are plain HTML forms: no JavaScript, so the Content Security
-// Policy can forbid scripts entirely.
+// Policy can forbid scripts entirely. The one exception is cooking (cook.go),
+// which keeps the screen on and has timers; it works without, too.
 
 const layoutHTML = `<!DOCTYPE html>
 <html lang="en">
@@ -104,13 +117,17 @@ const layoutHTML = `<!DOCTYPE html>
 <link rel="stylesheet" href="/app.css">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-</head>
-<body>
+{{if .Cook}}{{if .Cook.Waiting}}<noscript><meta http-equiv="refresh" content="5"></noscript>
+{{end}}<script src="/cook.js?v={{.Version}}" defer></script>
+{{end}}</head>
+<body{{if .Cook}} class="cooking"{{end}}>
 <header>
   <a class="brand" href="/">meals</a>
   {{if .Person}}
   <nav>
     <a href="/">Plan</a>
+    <a href="/cook">Cook</a>
+    <a href="/recipes">Recipes</a>
     <a href="/settings">Settings</a>
     <form method="post" action="/logout" class="inline">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -151,8 +168,9 @@ const weekHTML = `{{define "body"}}
 
 {{with .View}}
 {{if eq .Recipes 0}}
-<section><h2>No recipes yet</h2><p>Add some main courses in Mealie; about nine fill a week without repeats.</p></section>
+<section><h2>No recipes yet</h2><p><a href="/recipes">Add some main courses</a>; about nine fill a week without repeats.</p></section>
 {{end}}
+{{if and .ShopBy (lt .Today .Week)}}<p class="notice">Shop before {{.ShopBy}}: a meal has to be started then.</p>{{end}}
 <div class="days">
 {{range .Days}}
 <section class="day{{if eq .Date $p.Today}} today{{end}}">
@@ -161,11 +179,13 @@ const weekHTML = `{{define "body"}}
   {{range slots .}}{{$label := .Label}}{{with .Meal}}
   <div class="meal {{.Kind}}">
     <div class="what"><span class="label">{{$label}}</span>
-      {{if and .Slug $p.MealieLink}}<a class="name" href="{{recipe $p.MealieLink .Slug}}" target="_blank" rel="noopener noreferrer">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}
+      {{if .RecipeID}}<a class="name" href="/recipe/{{.RecipeID}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}
       {{if .New}}<span class="tag">New</span>{{end}}
+      {{if and .RecipeID .Slot}}<a class="change" href="/cook/{{.Date}}/{{.Meal}}">Cook</a>{{end}}
       {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
     </div>
     {{if .Versions}}<div class="about">{{range .Versions}}<a href="/version/{{.ID}}">Look at the {{.Kind}} version</a>{{end}}</div>{{end}}
+    {{range .Ahead}}<div class="about"><span class="start"><b>{{.When}}</b>: {{.What}}</span></div>{{end}}
     {{if or .Minutes .Servings .Why}}<div class="about">
       {{if .Minutes}}<span{{if .OverLimit}} class="over" title="Longer than your limit for this day"{{end}}>{{.Minutes}} min{{if .OverLimit}}, longer than usual{{end}}</span>{{end}}
       {{if .Servings}}<span>{{.Servings}}</span>{{end}}
@@ -263,6 +283,10 @@ const choicesHTML = `{{define "body"}}
 {{template "list" listOf $p .Best}}
 </section>
 {{if .Rest}}<section><details><summary>All other recipes ({{len .Rest}})</summary>{{template "list" listOf $p .Rest}}</details></section>{{end}}
+{{with .PrepOf}}<section>
+<h2>Start ahead</h2>
+<p><a href="/prep/{{.}}?week={{$p.Week}}">What {{$p.PrepName}} needs before the cooking</a>: soaking, marinating and the like, with a reminder.</p>
+</section>{{end}}
 {{if .CanChange}}<section>
 <h2>The same dish, made easier</h2>
 <div class="row">
@@ -286,7 +310,7 @@ const choicesHTML = `{{define "body"}}
 <li><form method="post" action="/week/{{$p.Week}}/{{$p.Slot}}">
   <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="recipe" value="{{.ID}}">
   <div><b>{{.Name}}</b>{{if .New}} <span class="tag">New</span>{{end}}
-    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}</div></div>
+    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}{{if .Ahead}}<span>start it {{.Ahead}}</span>{{end}}</div></div>
   <button class="small" aria-label="Use {{.Name}}">Use</button>
 </form></li>
 {{else}}<li class="hint">No main courses in Mealie yet.</li>
@@ -334,6 +358,173 @@ const versionHTML = `{{define "body"}}
 {{end}}
 {{end}}`
 
+const prepHTML = `{{define "body"}}
+{{if .Week}}<p><a href="/week/{{.Week}}">← Back to the week</a></p>{{end}}
+{{with .Prep}}
+<h1>{{.Name}}: start ahead</h1>
+<section>
+<p>{{if eq .By "person"}}Somebody here wrote this down.{{else if eq .By "model"}}The model read this in the recipe.{{else}}This was found by the words of the recipe.{{end}} Correct it if it's wrong: it counts every time this is planned.</p>
+<form method="post" action="/prep/{{.RecipeID}}">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="week" value="{{$.Week}}">
+  {{range $.PrepRows}}<div class="row"><label class="wide">What to do <input name="what" maxlength="100" value="{{.What}}"></label>
+  <label>Hours it waits <input name="hours" type="number" min="0" max="72" step="any" value="{{.Hours}}"></label></div>{{end}}
+  <p class="hint">In the order you do them. Leave a line empty to remove it.</p>
+  <button>Save</button>
+</form>
+{{if eq .By "person"}}<form method="post" action="/prep/{{.RecipeID}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="week" value="{{$.Week}}"><p><button class="second" name="reset" value="yes">Go by the recipe again</button></p></form>{{end}}
+</section>
+{{end}}
+{{end}}`
+
+const cookHTML = `{{define "body"}}
+{{with .Cook}}
+<div id="cook" data-key="{{.Date}}/{{.Meal}}/{{.RecipeID}}">
+<div class="cookhead">
+  <a class="close" href="{{.Back}}" aria-label="Close">✕</a>
+  <div><h1>{{.Name}}</h1><p class="hint">{{.Serves}}{{if .Swaps}} · changed this time{{end}}</p></div>
+</div>
+<div class="tabs" role="tablist" hidden>
+  <button type="button" role="tab" data-tab="things">Ingredients</button>
+  <button type="button" role="tab" data-tab="steps">Steps</button>
+  <button type="button" role="tab" data-tab="ask">Ask</button>
+</div>
+<p class="error" id="trouble" role="alert" hidden></p>
+<div id="timers" aria-live="polite"></div>
+
+<section id="things">
+<h2>Ingredients</h2>
+{{if .Outdated}}<p class="notice">The recipe was changed since you swapped something, so this is the recipe again.</p>{{end}}
+{{if .Swaps}}<div class="offer"><p><b>Changed for this time only</b></p>
+<ul>{{range .Swaps}}<li>{{.Say}}</li>{{end}}</ul>
+<div class="row"><form method="post" action="{{$.Cook.Here}}" data-live>{{template "cookform" $}}<button class="second small" name="do" value="undo">Undo the last change</button></form></div>
+{{if .SavedID}}<p>Saved as <a href="/recipe/{{.SavedID}}">{{.SavedName}}</a>.</p>
+{{else}}<details><summary>Save as my version</summary><form method="post" action="{{$.Cook.Here}}" data-live class="ask">{{template "cookform" $}}
+<label>Its name <input name="name" maxlength="120" value="{{.SaveAs}}" required></label><button class="small" name="do" value="save">Save</button></form>
+<p class="hint">It becomes a recipe of its own beside this one, which stays as it is.</p></details>{{end}}
+</div>{{end}}
+<ul class="things">
+{{range .Lines}}{{if .Title}}<li class="heading">{{.Title}}</li>{{end}}
+<li><label class="check"><input type="checkbox" data-tick="{{.Text}}"> <span{{if .New}} class="fresh"{{end}}>{{.Text}}</span></label>
+{{if and .Food $.CanChange}}<form method="post" action="{{$.Cook.Here}}" data-live data-ask>{{template "cookform" $}}<input type="hidden" name="text" value="I don't have {{.Food}}. What can I use instead?"><button class="link" name="do" value="ask" aria-label="I don't have {{.Food}}">Don't have it</button></form>{{end}}</li>
+{{else}}<li>This recipe has no ingredients written down.</li>{{end}}
+</ul>
+</section>
+
+<section id="steps">
+<h2>Steps</h2>
+{{if .Scaled}}<p class="hint">Amounts written in the steps are for the recipe as it is. Go by the ones under each step: they're for this meal.</p>{{end}}
+{{$n := len .Steps}}
+{{range .Steps}}<article class="step" data-step="{{.N}}">
+<h3>{{.N}} <span class="hint">of {{$n}}</span>{{if .Title}} · {{.Title}}{{end}}</h3>
+<p class="do">{{.Text}}</p>
+{{if .Timers}}<p class="timers">{{range .Timers}}<button type="button" class="second" data-timer="{{.Seconds}}" data-label="{{.Label}}" hidden>⏱ {{.Label}}</button> {{end}}</p>{{end}}
+{{if .Uses}}<ul class="uses">{{range .Uses}}<li>{{.}}</li>{{end}}</ul>{{end}}
+</article>
+{{else}}<p>This recipe has no steps written down.</p>{{end}}
+</section>
+
+<section id="ask"{{if .Waiting}} data-waiting{{end}}>
+<h2>Ask while you cook</h2>
+<div id="chat">
+{{range $i, $t := .Chat}}<div class="turn{{if .You}} you{{else}} said{{end}}{{if .Failed}} failed{{end}}"><p>{{.Text}}</p>
+{{with .Offer}}<div class="offer"><ul>{{range .Swaps}}<li><b>{{.Say}}</b>{{if .Why}}<div class="hint">{{.Why}}</div>{{end}}</li>{{end}}</ul>
+{{if .Brings}}<p class="over"><b>Not in the recipe, but in this, going by the names: {{range $k, $b := .Brings}}{{if $k}}, {{end}}{{$b}}{{end}}.</b></p>{{end}}
+{{if eq .State "offered"}}<form method="post" action="{{$.Cook.Here}}" data-live class="row">{{template "cookform" $}}<input type="hidden" name="turn" value="{{$i}}">
+<button name="do" value="use">Use it</button><button class="second" name="do" value="decline">No</button></form>
+{{else if eq .State "used"}}<p class="hint">Worked in, for this time. The steps are changed too.</p>
+{{else if eq .State "stale"}}<p class="hint">Something else was changed since. Ask again if you want this.</p>
+{{else}}<p class="hint">Not used.</p>{{end}}</div>{{end}}
+</div>{{end}}
+{{if .Waiting}}<div class="turn"><p class="thinking" role="status">Thinking…</p></div>
+{{else if not .Chat}}<p class="hint">Something missing, or not sure it's done? Ask. A swap changes the ingredients and the steps for this time, once you say so.</p>{{end}}
+</div>
+{{if $.CanChange}}<form method="post" action="{{.Here}}" data-live class="ask" id="askform">{{template "cookform" $}}
+<label>Your question <input name="text" maxlength="400" required autocomplete="off" enterkeyhint="send" placeholder="I forgot the lentils"></label>
+<button name="do" value="ask"{{if .Waiting}} disabled{{end}}>Ask</button></form>
+<p class="hint">A model answers, and it can be wrong: go by your own eyes and thermometer, and by the label for allergies.</p>
+{{else}}<p class="hint">Asking needs a model, and none is set up here.</p>{{end}}
+</section>
+
+{{if .Warm}}<form method="post" action="/cook" id="here" hidden><input type="hidden" name="csrf" value="{{$.CSRF}}"></form>{{end}}
+<div class="cookbar" hidden>
+  <button type="button" class="second" data-go="-1">Back</button>
+  <span id="where" hidden></span>
+  <button type="button" data-go="1">Next</button>
+</div>
+</div>
+{{end}}
+{{end}}
+{{define "cookform"}}<input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="recipe" value="{{.Cook.RecipeID}}"><input type="hidden" name="step" value="0">{{end}}`
+
+const recipesHTML = `{{define "body"}}
+<h1>Recipes</h1>
+<form method="get" action="/recipes" class="ask" role="search">
+  <label>Name, ingredient or tag <input type="search" name="q" value="{{.Query}}" maxlength="100" enterkeyhint="search"></label>
+  <button>Search</button>
+</form>
+{{if .Query}}<p class="hint">{{len .Cards}} found. <a href="/recipes">Show all</a></p>{{end}}
+<ul class="cards">
+{{range .Cards}}<li><a href="/recipe/{{.ID}}">{{if .Image}}<img src="/picture/{{.ID}}?v={{.Image}}" alt="" loading="lazy" width="320" height="200">{{else}}<span class="noimg" aria-hidden="true">🍽</span>{{end}}
+<b>{{.Name}}</b><span class="hint">{{if .Minutes}}{{.Minutes}} min{{end}}{{if .New}} <span class="tag">New</span>{{end}}</span></a></li>
+{{end}}</ul>
+{{if and (not .Cards) (not .Error)}}<p>{{if .Query}}Nothing has all of those words.{{else}}There are no recipes yet.{{end}}</p>{{end}}
+<section>
+<h2>Add a recipe from the web</h2>
+<form method="post" action="/recipes" class="ask"><input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>The page's address <input type="url" name="url" maxlength="2000" required placeholder="https://"></label>
+  <button class="second">Add it</button>
+</form>
+<p class="hint">It takes up to a minute. Mealie reads the page, and the planner can plan it from then on.</p>
+</section>
+{{end}}`
+
+const recipeHTML = `{{define "body"}}
+{{$p := .}}
+<p><a href="/recipes">← All recipes</a></p>
+{{with .Recipe}}
+{{if .Image}}<img class="hero" src="/picture/{{.ID}}?v={{.Image}}&amp;large=1" alt="">{{end}}
+<h1>{{.Name}}</h1>
+<p class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .Servings}}<span>serves {{.Servings}}</span>{{end}}{{range .Facts}}<span>{{.}}</span>{{end}}{{if .Facts}}<span>per serving</span>{{end}}</p>
+<section class="row">
+<form method="post" action="/cook/recipe/{{.ID}}" class="row"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="do" value="serves">
+<label>Cook it now, for <input type="number" name="serves" min="1" max="50" value="{{$p.Settings.Servings}}" required></label><button>Cook</button></form>
+{{if .Main}}<form method="post" action="/recipe/{{.ID}}" class="row"><input type="hidden" name="csrf" value="{{$p.CSRF}}">
+<label>Plan it for <select name="when" required><option value="">Choose a meal</option>{{range .Plan}}<option value="{{.Week}}/{{.Slot}}">{{.Label}}</option>{{end}}</select></label><button class="second">Plan it</button></form>{{end}}
+</section>
+<div class="sides">
+<section><h2>Ingredients</h2><ul>{{range .Lines}}{{if .Title}}<li class="heading"><b>{{.Title}}</b></li>{{end}}<li>{{.Text}}</li>{{end}}</ul></section>
+<section><h2>Steps</h2><ol>{{range .Steps}}<li>{{if .Title}}<b>{{.Title}}</b><br>{{end}}{{.Text}}</li>{{end}}</ol></section>
+</div>
+{{if .Notes}}<section><h2>Notes</h2>{{range .Notes}}<p>{{if .Title}}<b>{{.Title}}</b> {{end}}{{.Text}}</p>{{end}}</section>{{end}}
+{{if .About}}<section><h2>About</h2><p>{{.About}}</p></section>{{end}}
+<section>
+<h2>Change it</h2>
+<p><a href="/recipe/{{.ID}}/edit">Edit the recipe</a> · <a href="/prep/{{.ID}}">What to start ahead</a>{{if .Source}} · <a href="{{.Source}}" target="_blank" rel="noopener noreferrer">Where it's from</a>{{end}}{{if $p.MealieLink}} · <a href="{{recipe $p.MealieLink .Slug}}" target="_blank" rel="noopener noreferrer">Open in Mealie</a>{{end}}</p>
+{{if .CanUndo}}<form method="post" action="/recipe/{{.ID}}/edit"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><button class="second small" name="undo" value="yes">Undo the last edit</button></form>{{end}}
+</section>
+{{end}}
+{{end}}`
+
+const editHTML = `{{define "body"}}
+{{with .Text}}
+<p><a href="/recipe/{{.ID}}">← Back to the recipe</a></p>
+<h1>Edit {{.Name}}</h1>
+<p>This changes the recipe for good, for everyone. To change it for one evening only, ask while you cook.</p>
+<form method="post" action="/recipe/{{.ID}}/edit">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="rev" value="{{.Rev}}">
+<section>
+<label>Name <input name="name" maxlength="200" value="{{.Name}}" required></label>
+<div class="row"><label>Serves <input name="servings" inputmode="decimal" value="{{.Servings}}"></label>
+<label>Minutes in all <input name="minutes" type="number" min="1" max="5000" value="{{.Minutes}}"></label></div>
+<label>Ingredients, one on each line <textarea name="ingredients" rows="14" required>{{.Ingredients}}</textarea></label>
+<p class="hint">Write one as in a cookbook: "2 cups red lentils, rinsed". Mealie reads the amount and the food from the lines you change. A line that starts with # is a heading.</p>
+<label>Steps, with an empty line between them <textarea name="steps" rows="18" required>{{.Steps}}</textarea></label>
+</section>
+<button>Save for good</button>
+</form>
+{{end}}
+{{end}}`
+
 const settingsHTML = `{{define "body"}}
 {{with .Settings}}
 <h1>Settings</h1>
@@ -347,6 +538,12 @@ const settingsHTML = `{{define "body"}}
   <label>Minutes, other weekdays <input type="number" name="reheat_min" min="0" max="600" value="{{.ReheatMin}}" required></label>
 </div>
 <p class="hint">Dinners from Sunday to Thursday are doubled, for lunch the next day. The time limits are soft; 0 is no limit.</p>
+<div class="row">
+  <label>Lunch is at <input type="time" name="lunch_at" value="{{.LunchAt}}" required></label>
+  <label>Dinner is at <input type="time" name="dinner_at" value="{{.DinnerAt}}" required></label>
+  <label>No need to shop before, on Saturday <input type="time" name="shop_by" value="{{.ShopBy}}" required></label>
+</div>
+<p class="hint">What has to soak or marinate is counted back from these, with a notification when it's time. Meals that would have to be started before the shopping are avoided.</p>
 <label>Weekly targets <input name="targets" value="{{.Targets}}" placeholder="fish>=2 dinners, red_meat<=1"></label>
 <label>Prefer <input name="prefer" value="{{.Prefer}}" placeholder="vegetables, whole_grain"></label>
 <label>Avoid <input name="avoid" value="{{.Avoid}}" placeholder="processed_meat"></label>
@@ -372,6 +569,17 @@ const settingsHTML = `{{define "body"}}
 <button>Save</button>
 </form>
 {{end}}
+{{with .Calendar}}{{if .Offered}}<section>
+<h2>Google Calendar</h2>
+{{if .SignedOut}}<p class="error">Google has signed the planner out. Connect it again.</p>{{end}}
+{{if and .Connected (not .SignedOut)}}<p>Connected by {{.By}}. What to start ahead goes in a calendar called "Meal prep", with an alert at that moment.</p>
+<form method="post" action="/calendar"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <button class="second" name="do" value="test">Try an alert</button> <button class="second" name="do" value="disconnect">Disconnect</button></form>
+<p class="hint">Share the calendar in Google with anyone else who cooks; they set their own alerts for it.</p>
+{{else}}<p>Put what has to be started ahead in a calendar of its own, with an alert at that moment.</p>
+<p><a href="/calendar/connect">Connect Google Calendar</a></p>
+<p class="hint">The planner can only use calendars made by its own Google app. It can't see your other calendars.</p>{{end}}
+</section>{{end}}{{end}}
 <section>
 <h2>Password</h2>
 <form method="post" action="/settings/password" class="narrow">
@@ -421,6 +629,7 @@ h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0
 .ahead { font-size: .9rem; margin-bottom: .6rem; } .ahead summary { font-weight: 600; cursor: pointer; } .ahead ul { margin: .3rem 0; padding-left: 1.1rem; }
 .targets { list-style: none; padding: 0; margin: 0; } .targets li { padding: .15rem 0; }
 .mark { display: inline-block; width: 1.2rem; font-weight: 700; } .ok .mark { color: var(--accent); } .miss .mark { color: var(--warn); }
+.start { color: var(--fg); } .choices button { flex: none; } .row label.wide { flex: 3 1 14rem; }
 .choices { list-style: none; padding: 0; margin: 0; } .choices li { border-top: 1px solid var(--line); padding: .55rem 0; }
 .choices form { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 details > summary { cursor: pointer; }
@@ -440,7 +649,35 @@ label.check { display: flex; gap: .5rem; align-items: baseline; } label.check in
 .notice, .error { border-radius: 10px; padding: .6rem .9rem; border: 1px solid; }
 .notice { border-color: var(--accent); } .error { border-color: var(--bad); color: var(--bad); }
 .hint { color: var(--dim); font-size: .88rem; }
-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }`
+code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }
+.cards { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: .8rem; grid-template-columns: repeat(auto-fill, minmax(min(46%, 11rem), 1fr)); }
+.cards a { display: block; height: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; color: var(--fg); text-decoration: none; }
+.cards img, .cards .noimg { display: block; width: 100%; height: auto; aspect-ratio: 8/5; object-fit: cover; background: var(--line); } .cards .noimg { text-align: center; font-size: 2.5rem; padding-top: 12%; }
+.cards b, .cards a > .hint { display: block; padding: .5rem .7rem 0; line-height: 1.25; } .cards a > .hint { padding: .1rem .7rem .6rem; }
+.hero { display: block; width: 100%; max-height: 20rem; object-fit: cover; border-radius: 12px; } section.row { justify-content: space-between; } section.row form { flex: 1 1 18rem; }
+.sides .heading { list-style: none; margin: .5rem 0 0 -1.2rem; } .sides ol li { padding: .35rem 0; }
+[hidden] { display: none !important; }
+.cooking > header { display: none; } .cooking main { max-width: 44rem; padding-bottom: 7rem; }
+.cookhead { display: flex; gap: .8rem; align-items: center; } .cookhead h1, .cookhead p { margin: 0; }
+.close { flex: none; width: 3rem; height: 3rem; line-height: 3rem; text-align: center; border-radius: 50%; background: var(--card); border: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; }
+.tabs { display: flex; gap: .4rem; margin: .8rem 0; } .tabs button { flex: 1; min-height: 3rem; background: transparent; color: var(--fg); border-color: var(--line); padding: .4rem; }
+.tabs button[aria-selected=true] { background: var(--accent); color: var(--on); border-color: var(--accent); } .tabs .news::after { content: " ●"; color: var(--warn); }
+.things { list-style: none; padding: 0; margin: 0; font-size: 1.1rem; } .things li { display: flex; align-items: center; gap: .6rem; border-top: 1px solid var(--line); }
+.things .heading { font-weight: 700; padding: .9rem 0 .4rem; border: 0; }
+.things label { flex: 1; margin: 0; padding: .7rem 0; color: var(--fg); font-size: inherit; align-items: center; } .things input { width: 1.4rem !important; height: 1.4rem; flex: none; }
+.things input:checked + span { color: var(--dim); text-decoration: line-through; } .things button.link { font-size: .85rem; padding: .8rem 0; white-space: nowrap; text-decoration: underline; }
+.step { border-top: 1px solid var(--line); padding: .8rem 0; } .step h3 { margin: 0; font-size: 1.05rem; color: var(--accent); }
+.do { font-size: 1.45rem; line-height: 1.45; margin: .5rem 0 1rem; } .timers button { min-height: 3rem; font-size: 1.1rem; margin: 0 .4rem .4rem 0; }
+.uses { list-style: none; margin: 0; padding: .6rem .9rem; border-radius: 10px; background: var(--bg); font-size: 1.1rem; } .uses li { padding: .2rem 0; }
+.scripted .step { border: 0; padding: 0; } .scripted #steps > h2, .scripted #things > h2, .scripted #ask > h2 { display: none; }
+.cookbar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: .8rem; background: var(--card); border-top: 1px solid var(--line);
+  padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); } .cookbar button { flex: 1; min-height: 3.6rem; font-size: 1.2rem; } .cookbar span { color: var(--dim); white-space: nowrap; }
+.turn { margin: .6rem 0; max-width: 92%; } .turn > p { margin: 0; padding: .6rem .9rem; border-radius: 14px; background: var(--bg); font-size: 1.12rem; }
+.turn.you { margin-left: auto; width: fit-content; } .turn.you > p { background: var(--accent); color: var(--on); } .turn.failed > p { color: var(--bad); }
+.turn .offer { margin: .5rem 0 0; } .turn .offer button { min-height: 3rem; } .thinking { color: var(--dim); }
+#askform label { flex: 1 1 10rem; } #askform input { min-height: 3rem; } #askform button { min-height: 3rem; }
+#timers div { display: flex; align-items: center; gap: .8rem; border: 1px solid var(--accent); border-radius: 10px; padding: .4rem .5rem .4rem .9rem; margin: .5rem 0; background: var(--card); font-size: 1.15rem; }
+#timers b { font-variant-numeric: tabular-nums; font-size: 1.4rem; } #timers span { flex: 1; } #timers .done { background: var(--warn); color: var(--bg); border-color: var(--warn); } #timers .done button { background: var(--bg); color: var(--fg); }`
 
 type listView struct {
 	Page page

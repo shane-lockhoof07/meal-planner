@@ -2,9 +2,11 @@ package demo
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,75 @@ func TestDemo(t *testing.T) {
 	}
 	if v, err := p.View(ctx, next); err != nil || v.Days[1].Dinner.Name != "Chickpea curry (premade)" || v.Days[1].Dinner.Minutes != 15 {
 		t.Errorf("%+v %v", v.Days[1].Dinner, err)
+	}
+
+	// The swap to look at can be used and kept, as a recipe of its own.
+	m := planner.CookMeal{Date: now.Format("2006-01-02"), Meal: planner.MealNow, RecipeID: "chickpea-curry"}
+	if _, err := p.SaveMyVersion(ctx, m, ""); err == nil {
+		t.Error("saved a version with nothing changed")
+	}
+	if err := p.AnswerOffer(ctx, m, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	id, err := p.SaveMyVersion(ctx, m, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := p.SaveMyVersion(ctx, m, "Another"); err != nil || again != id {
+		t.Error("saved twice:", again, err)
+	}
+	mine, err := p.Cook(ctx, planner.CookMeal{Date: m.Date, Meal: m.Meal, RecipeID: id})
+	if err != nil || mine.Name != "Chickpea curry with kale" || len(mine.Lines) != 5 || mine.Lines[2].Text != "4 ounces kale, stems out, sliced thin" || !strings.Contains(mine.Steps[3].Text, "kale") {
+		t.Errorf("%+v %v", mine, err)
+	}
+	if v, err := p.Cook(ctx, planner.CookMeal{Date: "2026-12-30", Meal: m.Meal, RecipeID: m.RecipeID}); err != nil || v.Lines[2].Text != "5 ounces spinach" {
+		t.Errorf("the recipe itself changed: %+v %v", v.Lines, err)
+	}
+	if copies, err := st.RecipeCopies(ctx); err != nil || copies[id] != "chickpea-curry" {
+		t.Error(copies, err)
+	}
+
+	// Adding a recipe, changing it for good, and thinking better of it.
+	id, err = p.ImportRecipe(ctx, "https://recipes.example/chicken-and-rice/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := p.ImportRecipe(ctx, "http://recipes.example/chicken-and-rice#comments"); err != nil || again != id {
+		t.Error("imported twice:", again, err)
+	}
+	if _, err := p.ImportRecipe(ctx, "https://recipes.example/about.html"); !errors.Is(err, planner.ErrNoRecipe) {
+		t.Error(err)
+	}
+	was, err := p.RecipeText(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := was
+	edit.Name, edit.Ingredients, edit.Minutes = "Chicken with peas", strings.Replace(was.Ingredients, "2 carrot", "3 cup pea", 1), "40"
+	if err := p.EditRecipe(ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.EditRecipe(ctx, edit); !errors.Is(err, planner.ErrStale) {
+		t.Error("saved over somebody else's edit:", err)
+	}
+	r, err := p.Recipe(ctx, id)
+	if err != nil || r.Name != edit.Name || r.Minutes != 40 || !r.CanUndo || len(r.Lines) != 4 || r.Lines[2].Text != "3 cups pea" {
+		t.Errorf("%+v %v", r, err)
+	}
+	if cards, err := p.FindRecipes(ctx, "peas chicken"); err != nil || len(cards) != 1 || cards[0].ID != id {
+		t.Errorf("%+v %v", cards, err)
+	}
+	if err := p.UndoEdit(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := p.RecipeText(ctx, id); err != nil || now != was {
+		t.Errorf("%+v, was %+v %v", now, was, err)
+	}
+	if err := p.UndoEdit(ctx, id); !errors.Is(err, planner.ErrGone) {
+		t.Error(err)
+	}
+	if b, kind, err := p.Picture(ctx, id, false); err != nil || kind != "image/png" || len(b) == 0 {
+		t.Error(kind, err)
 	}
 
 	// A database in use is left alone.

@@ -1,11 +1,18 @@
 package demo
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
 	"net"
 	"net/http"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,11 +69,20 @@ func newServices() http.Handler {
 		reply(w, map[string]any{})
 	})
 	m.HandleFunc("POST /api/recipes/{id}/duplicate", s.duplicate)
+	m.HandleFunc("POST /api/recipes/create/url", s.importURL)
+	m.HandleFunc("GET /api/media/recipes/{id}/images/{file}", picture)
+	m.HandleFunc("POST /api/parser/ingredients", parse)
 	m.HandleFunc("GET /api/organizers/tags", none)
 	m.HandleFunc("POST /api/organizers/tags", named)
 	m.HandleFunc("GET /api/foods", none)
 	m.HandleFunc("POST /api/foods", named)
-	m.HandleFunc("GET /api/units", none)
+	m.HandleFunc("GET /api/units", func(w http.ResponseWriter, r *http.Request) {
+		items := []mealie.Unit{}
+		for u := range units {
+			items = append(items, mealie.Unit{Name: u})
+		}
+		reply(w, map[string]any{"items": items})
+	})
 	m.HandleFunc("GET /api/v1/projects", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, []vikunja.Project{{ID: requestsID, Title: "Meal requests"}, {ID: groceriesID, Title: "Groceries"}})
 	})
@@ -147,7 +163,7 @@ func (s *services) recipe(w http.ResponseWriter, r *http.Request) {
 	reply(w, x)
 }
 
-// The demo has no foods, units or tags of its own: whatever is asked for is
+// The demo has no foods or tags of its own: whatever is asked for is
 // made on the spot.
 func none(w http.ResponseWriter, r *http.Request) { reply(w, map[string]any{"items": []any{}}) }
 
@@ -156,6 +172,61 @@ func named(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&x)
 	slug := strings.ReplaceAll(strings.ToLower(x.Name), " ", "-")
 	reply(w, map[string]any{"id": slug, "name": x.Name, "slug": slug})
+}
+
+// importURL makes a recipe up from the address: the demo reads no web pages.
+func (s *services) importURL(w http.ResponseWriter, r *http.Request) {
+	var x struct{ URL string }
+	_ = json.NewDecoder(r.Body).Decode(&x)
+	name := strings.ReplaceAll(path.Base(strings.TrimRight(x.URL, "/")), "-", " ")
+	if len(name) < 3 || strings.Contains(name, ".") {
+		http.Error(w, "no recipe", http.StatusBadRequest)
+		return
+	}
+	made := recipe(strings.ToUpper(name[:1])+name[1:], 4, 30, "Dinner", "1 pound chicken", "1.5 cup brown rice", "2 carrot", "1 onion")
+	made.Source = x.URL
+	s.recipes[made.ID] = made
+	reply(w, made.Slug)
+}
+
+// parse reads "2 cup rice" and "3 carrot", which is how the demo writes them.
+func parse(w http.ResponseWriter, r *http.Request) {
+	var x struct{ Ingredients []string }
+	_ = json.NewDecoder(r.Body).Decode(&x)
+	out := []any{}
+	for _, l := range x.Ingredients {
+		in := recipe("x", 1, 30, "", l).Ingredients[0]
+		one := map[string]any{"quantity": in.Quantity, "food": in.Food, "note": "", "unit": nil}
+		if in.Unit != nil {
+			one["unit"] = map[string]any{"id": in.Unit.Name, "name": in.Unit.Name}
+		}
+		out = append(out, map[string]any{"ingredient": one})
+	}
+	reply(w, out)
+}
+
+// picture paints one: a plate, in a colour that goes by the recipe.
+func picture(w http.ResponseWriter, r *http.Request) {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(r.PathValue("id")))
+	n := h.Sum32()
+	shade := func(by uint32, k int) uint8 { return uint8(110 + (n>>by)%110 - uint32(k)) }
+	const wide, high = 480, 300
+	img := image.NewRGBA(image.Rect(0, 0, wide, high))
+	for y := range high {
+		for x := range wide {
+			c := color.RGBA{shade(0, y/6), shade(8, y/6), shade(16, y/6), 255}
+			switch d := (x-wide/2)*(x-wide/2) + (y-high/2)*(y-high/2); {
+			case d < 70*70:
+				c = color.RGBA{shade(4, 40), shade(12, 40), shade(20, 90), 255}
+			case d < 110*110:
+				c = color.RGBA{244, 243, 238, 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	w.Header().Set("Content-Type", "image/png")
+	_ = png.Encode(w, img)
 }
 
 func (s *services) duplicate(w http.ResponseWriter, r *http.Request) {
@@ -174,10 +245,26 @@ func (s *services) duplicate(w http.ResponseWriter, r *http.Request) {
 
 func (s *services) patchRecipe(w http.ResponseWriter, r *http.Request) {
 	x, ok := s.recipes[r.PathValue("id")]
-	x.Ingredients, x.Instructions = nil, nil // sent whole
-	if err := json.NewDecoder(r.Body).Decode(&x); err != nil || !ok {
+	raw, _ := io.ReadAll(r.Body)
+	if bytes.Contains(raw, []byte(`"recipeIngredient"`)) {
+		x.Ingredients = nil // sent whole
+	}
+	if bytes.Contains(raw, []byte(`"recipeInstructions"`)) {
+		x.Instructions = nil
+	}
+	if err := json.Unmarshal(raw, &x); err != nil || !ok {
 		http.NotFound(w, r)
 		return
+	}
+	// As Mealie does: an ingredient reads as it is now.
+	for i, in := range x.Ingredients {
+		if in.Food != nil && in.Quantity != nil {
+			unit := ""
+			if in.Unit != nil {
+				unit = in.Unit.Name + " "
+			}
+			x.Ingredients[i].Display = strings.TrimSuffix(fmt.Sprintf("%v %s%s, %s", *in.Quantity, unit, in.Food.Name, in.Note), ", ")
+		}
 	}
 	x.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 	s.recipes[x.ID] = x

@@ -43,6 +43,17 @@ promise: what you plan or ask for comes first, and it takes recipes that have a 
 - What you put in the plan, or changed in it, stays. Only the planner's own untouched
   entries are replaced by a new draft.
 
+**Starting ahead.** Beans that soak for a night or meat that marinates can't wait until you
+start to cook. The planner reads that in a recipe's steps, first by their words and, with a
+model, again in the night after a recipe is added or changed. It counts back from when you
+eat (in the settings), through each wait and the cooking, to when to start; what would fall in the
+night is moved to 20:00 the evening before. The week's page shows it, everybody gets a notification at that moment,
+and it can go in a [Google calendar](docs/calendar.md). Swap the meal, and they go too. It can
+miss something or get it wrong: a meal's page has a link to correct its recipe, which then
+stays as you wrote it. A meal that would have to be started before you have been to the shop
+(Saturday at noon, a setting) is avoided; if one has to be started later on Saturday, the
+notification about the groceries says by when to shop.
+
 **Changing a week by asking.** With a model, the week's page has a box for requests such as
 "something quick on Tuesday, we're out of rice". The model searches your recipes and tries
 changes; one that breaks a rule (the day's minutes, a repeat, something to avoid, a weekly
@@ -66,7 +77,7 @@ week's page and when you open a meal:
 - *Ready-made*, for dinners from Monday to Friday: starts from something bought ready, such
   as a jar of curry sauce or a kit, with a few fresh things to lift it.
 
-This is the only thing a model writes that you cook from, so read it before you use it. It's
+A model writes these, and you cook from them, so read one before you use it. It's
 checked by rules (nothing you avoid or keep out, the same main protein, steps and
 ingredients that agree, not more to buy), but whether it tastes good is for you to say. The
 page shows it next to the recipe. Only when you accept is it saved in Mealie, as a recipe of
@@ -82,7 +93,49 @@ person a password with `meal-planner password <name>`. Signing in needs HTTPS, f
 Tailscale Serve; don't put it on the public internet.
 
 For Home Assistant and the like, `GET /api/today` gives the week, tonight's dinner and the
-number of open groceries, with a read-only token: see [docs/home-assistant.md](docs/home-assistant.md).
+number of open groceries, with a read-only token; `GET /api/week` and `GET /api/recipe/{id}` give
+what a dashboard needs to show the week with its pictures: see [docs/home-assistant.md](docs/home-assistant.md).
+
+## Cooking
+
+"Cook" beside a meal, or in the menu for what is next today, opens it for a phone beside the
+stove: the ingredients to tick off, then one step at a time in large letters, with the amounts
+that step uses for as many as you cook for, and a button for each time it mentions. The screen stays on while
+it's open. Timers sound only while the page is open too, so leave it in front for those. Your place, ticks and timers are kept
+on that phone.
+
+**Asking.** With a model, "Ask" answers questions about the recipe and the step you're at, and
+"Don't have it" beside an ingredient looks for something else. A swap comes with its amounts and
+with the steps rewritten. It's checked (nothing you keep out, no step that still uses what is
+gone), and it says when it brings in a common allergen, going by the names. Nothing changes until
+you tap "Use it", and then for this time only: the recipe, the plan and the grocery list stay as
+they are. You can undo it, or save it as your version: a recipe of its own in Mealie, which the
+planner counts as the same dish. Swaps and questions are kept for 60 days. A model can be wrong:
+go by your eyes, a thermometer and the label.
+
+**A small model for it.** `MEALS_COOK_MODEL` names a faster model for these questions. It's loaded when
+somebody opens the page, so the first answer doesn't wait for that, and stays while the page is in front
+or a timer runs. Ten minutes after the last sign of life model-hub loads its usual model again. This needs a model-hub with
+`/api/stand-in`; its other bulk work waits meanwhile. Swaps, safe temperatures and sums are looked up by the
+planner and given to the model with the question, so that it doesn't have to know them. Whether a
+model is good enough, you can measure: `meal-planner cook-eval qwen3.5:4b gemma4:26b` asks each the
+same questions about made-up recipes and shows how many it got right, and how fast.
+
+Other systems can link to `/open/cook/2026-12-27/dinner` (or `/open/cook` for the next meal):
+that passes on to the page with your sign-in, which a direct link from another site can't.
+
+## Recipes
+
+Mealie reads recipes from the web and keeps them; you don't need its own page for the rest.
+"Recipes" lists them with their pictures and searches names, ingredients and tags. From a
+recipe you can cook it now for any number of people, or plan it for a meal of this week or the
+next. Give the address of a web page to add a recipe.
+
+"Edit the recipe" changes it for good, unlike a swap while cooking. You edit plain text:
+a line for each ingredient and an empty line between steps. Lines you don't touch keep
+everything Mealie knows about them; Mealie reads the amount and the food from the others, so look
+those over. The last edit of a recipe can be undone, until it's changed again. Deleting a
+recipe, its picture and its tags are still for Mealie.
 
 For a food diary, `GET /api/meals?from=2026-12-20&to=2026-12-21` gives the lunches and dinners of up to
 eight days with their recipes' servings and ingredient amounts. Leftovers point at the dinner they came
@@ -131,6 +184,9 @@ Notifications go through [ntfy](https://ntfy.sh), by default its public server. 
 person gets a long random topic, stored encrypted. Only general words and counts are
 sent, never dish names or requests; those aren't logged either.
 
+Only with a Google calendar connected, what to start ahead is written there, with the names of the
+dishes. The planner can only reach calendars its own Google app made.
+
 ## Try it
 
 A demo with made-up recipes: no Mealie, no Vikunja, no model, nothing sent anywhere.
@@ -164,6 +220,7 @@ meal-planner password alex      # for the page
 meal-planner model-hub-token    # only with model-hub
 meal-planner kroger-key         # only for aisles and prices, see below
 meal-planner shop 45202         # the stores near a zip code; then: shop <its number>
+meal-planner google-key         # only for a Google calendar, see docs/calendar.md
 meal-planner plan               # optional: draft next week now
 meal-planner status
 ```

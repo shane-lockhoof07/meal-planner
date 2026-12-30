@@ -17,6 +17,8 @@
 //	MEALS_MODELHUB_URL      model-hub's queue, for a model's help with the plan ("" = by the rules alone)
 //	MEALS_MODEL             which of its models                                (default "gemma4:26b")
 //	MEALS_CHANGE_MODEL      which one changes a week when asked; it must be able to call tools (default: MEALS_MODEL)
+//	MEALS_COOK_MODEL        a small, fast one for questions while cooking, loaded when the page
+//	                        is opened (default: MEALS_MODEL); compare them with cook-eval
 //	MEALS_WEB_LINK          the planner's page as your phone reaches it, over HTTPS; its path, if any,
 //	                        is where the page is served (https://host/meal-planner)
 //	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
@@ -80,6 +82,8 @@ const usage = `meal-planner <command>
                          hidden), for aisles and prices at Smith's and Kroger's other stores
   shop [zip or number]   the stores near a zip code; with a store's number, use that one;
                          "off" stops looking things up
+  google-key             save the client ID and secret of a Google OAuth client (asked for, hidden),
+                         to put what to start ahead in a Google calendar
   requests               list the open requests
   plan [YYYY-MM-DD]      draft next week's plan now, or that of the week starting
                          on that Sunday; --no-model plans by the rules alone
@@ -93,7 +97,10 @@ const usage = `meal-planner <command>
   ntfy-off <name>        stop a person's notifications
   ntfy-test <name>       send the request prompt to one person now
   password <name>        set a person's password for the page (asked for, hidden)
-  ha-token [name]        make a read-only token for /api/today and /api/meals; shown once
+  ha-token [name]        make a read-only token for /api/today, /api/week, /api/meals and
+                         /api/recipe; shown once
+  cook-eval <model>...   ask models what people ask while cooking, and compare how often they are
+                         right and how fast; --no-facts asks without the planner's own facts
   status                 what is set up, and when the next step is
 `
 
@@ -125,10 +132,10 @@ func main() {
 func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error {
 	commands := map[string]func(context.Context, *planner.Planner, []string) error{
 		"serve": serve, "vikunja-token": vikunjaToken, "mealie-token": mealieToken, "model-hub-token": modelHubToken,
-		"kroger-key": krogerKey, "shop": shop,
+		"kroger-key": krogerKey, "shop": shop, "google-key": googleKey,
 		"plan": makePlan, "password": password, "ha-token": readerToken,
 		"requests": requests, "groceries": groceries, "person-add": personAdd,
-		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status,
+		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status, "cook-eval": cookEval,
 	}
 	f, ok := commands[cmd]
 	if !ok && cmd != "migrate" {
@@ -178,7 +185,7 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 		p.Mealie = mealie.New(mealieURL)
 	}
 	p.HubURL, p.Model, p.WebLink = os.Getenv("MEALS_MODELHUB_URL"), env("MEALS_MODEL", "gemma4:26b"), os.Getenv("MEALS_WEB_LINK")
-	p.ChangeModel = os.Getenv("MEALS_CHANGE_MODEL")
+	p.ChangeModel, p.CookModel = os.Getenv("MEALS_CHANGE_MODEL"), os.Getenv("MEALS_COOK_MODEL")
 	if p.Defaults, err = defaults(); err != nil {
 		return err
 	}
@@ -261,6 +268,7 @@ func serve(ctx context.Context, p *planner.Planner, _ []string) error {
 	go func() { errc <- srv.ListenAndServe() }()
 	if !site.Demo { // the demo's weeks are planned already
 		go p.Run(ctx, time.Minute)
+		go p.RunPrep(ctx, time.Minute)
 	}
 	select {
 	case err := <-errc:
@@ -420,6 +428,25 @@ func shop(ctx context.Context, p *planner.Planner, args []string) error {
 	return nil
 }
 
+func googleKey(ctx context.Context, p *planner.Planner, _ []string) error {
+	key, err := readHidden("Google client ID, a space, then the client secret: ")
+	if err != nil {
+		return err
+	}
+	parts := strings.Fields(key)
+	if len(parts) != 2 || !strings.HasSuffix(parts[0], ".apps.googleusercontent.com") {
+		return errors.New("enter both on one line, with a space between them; the ID ends in .apps.googleusercontent.com")
+	}
+	if p.WebLink == "" {
+		return errors.New("set MEALS_WEB_LINK first: Google sends the browser back there")
+	}
+	if err := p.SetGoogleApp(ctx, parts[0], parts[1]); err != nil {
+		return err
+	}
+	fmt.Printf("Saved. Allow this redirect address in that Google client:\n  %s\nThen connect the calendar on the page, under Settings.\n", p.CalendarCallback())
+	return nil
+}
+
 func makePlan(ctx context.Context, p *planner.Planner, args []string) error {
 	week := schedule.Week(time.Now())
 	for _, a := range args {
@@ -507,7 +534,7 @@ func readerToken(ctx context.Context, p *planner.Planner, args []string) error {
 		return err
 	}
 	fmt.Printf("Token for %q, shown only now (an earlier one no longer works):\n\n  %s\n\n"+
-		"It can only read the plan: GET /api/today and /api/meals with the header  Authorization: Bearer <token>\n", name, token)
+		"It can only read the plan and its recipes: GET /api/today with the header  Authorization: Bearer <token>\n", name, token)
 	return nil
 }
 
@@ -659,6 +686,25 @@ func ntfyTest(ctx context.Context, p *planner.Planner, args []string) error {
 	return nil
 }
 
+func cookEval(ctx context.Context, p *planner.Planner, args []string) error {
+	var models []string
+	plain := false
+	for _, a := range args {
+		switch {
+		case a == "--no-facts":
+			plain = true
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown option %s", a)
+		default:
+			models = append(models, a)
+		}
+	}
+	if len(models) == 0 {
+		return errors.New("name the models, e.g. cook-eval qwen3.5:4b gemma4:e4b " + p.Model)
+	}
+	return p.EvalModels(ctx, os.Stdout, models, plain)
+}
+
 func status(ctx context.Context, p *planner.Planner, _ []string) error {
 	next := p.PromptAt.Next(time.Now())
 	fmt.Printf("version         %s\n", version)
@@ -680,11 +726,24 @@ func status(ctx context.Context, p *planner.Planner, _ []string) error {
 		fmt.Println("model           off: run `meal-planner model-hub-token`")
 	} else {
 		fmt.Printf("model           %s\n", p.Model)
+		if p.Warms() {
+			fmt.Printf("while cooking   %s\n", p.CookModel)
+		}
 	}
 	if x, err := p.Store.Shop(ctx); err == nil {
 		fmt.Printf("aisles, prices  %s\n", x.Name)
 	} else {
 		fmt.Println("aisles, prices  off: run `meal-planner kroger-key`, then `meal-planner shop <zip code>`")
+	}
+	switch c, err := p.CalendarStatus(ctx); {
+	case err != nil:
+		fmt.Printf("calendar        %v\n", err)
+	case !c.Offered:
+		fmt.Println("calendar        off: run `meal-planner google-key`")
+	case !c.Connected || c.SignedOut:
+		fmt.Println("calendar        not connected: do it on the page, under Settings")
+	default:
+		fmt.Println("calendar        connected by " + c.By)
 	}
 	fmt.Println()
 	return people(ctx, p, nil)

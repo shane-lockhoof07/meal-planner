@@ -42,7 +42,7 @@ func (s *site) other(w http.ResponseWriter, r *http.Request) {
 	reply := func(v any) { json.NewEncoder(w).Encode(v) }
 	name := func(id string) mealie.Recipe {
 		one := 1.0
-		return mealie.Recipe{ID: id, Slug: id, Name: "Dish <" + id + ">", UpdatedAt: "1", Servings: 4, Ingredients: []mealie.Ingredient{{Quantity: &one, Food: &mealie.Food{ID: "c", Name: "cod"}}}}
+		return mealie.Recipe{ID: id, Slug: id, Name: "Dish <" + id + ">", UpdatedAt: "1", Image: "1", Servings: 4, Ingredients: []mealie.Ingredient{{Quantity: &one, Food: &mealie.Food{ID: "c", Name: "cod"}}}}
 	}
 	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}
 	switch p := r.URL.Path; {
@@ -68,6 +68,9 @@ func (s *site) other(w http.ResponseWriter, r *http.Request) {
 			items = append(items, name(id))
 		}
 		reply(map[string]any{"items": items, "total_pages": 1})
+	case strings.HasPrefix(p, "/api/media/"):
+		w.Header().Set("Content-Type", "image/webp")
+		io.WriteString(w, "a picture")
 	case strings.HasPrefix(p, "/api/recipes/"):
 		reply(name(strings.TrimPrefix(p, "/api/recipes/")))
 	case strings.HasSuffix(p, "/projects"):
@@ -266,7 +269,7 @@ func TestWeek(t *testing.T) {
 	if code != http.StatusOK || strings.Count(body, `class="meal recipe"`) != 9 || strings.Count(body, "Leftovers") != 5 {
 		t.Fatal(code, body)
 	}
-	if strings.Contains(body, "<a>") || !strings.Contains(body, "Dish &lt;a&gt;") || !strings.Contains(body, "https://mealie/g/home/r/a") {
+	if strings.Contains(body, "<a>") || !strings.Contains(body, "Dish &lt;a&gt;") || !strings.Contains(body, `href="/recipe/a"`) {
 		t.Error("names or links")
 	}
 	if strings.Contains(body, "<script") || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") {
@@ -289,13 +292,13 @@ func TestWeek(t *testing.T) {
 func TestSettingsAndPassword(t *testing.T) {
 	s := setup(t)
 	b, other := s.signIn(), s.signIn()
-	form := url.Values{"servings": {"4"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"1"}, "fewer_items": {"3"}, "never_buy": {"salt, sumac"},
+	form := url.Values{"servings": {"4"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"1"}, "fewer_items": {"3"}, "never_buy": {"salt, sumac"}, "lunch_at": {"11:30"}, "dinner_at": {"18:00"}, "shop_by": {"12:00"},
 		"targets": {"fish>=2 dinners"}, "feeds": {"https://a.example/feed/\r\nhttps://b.example/feed/"}}
 	if code, _, _ := b.do("POST", "/settings", form); code != http.StatusSeeOther {
 		t.Fatal(code)
 	}
 	st, err := s.h.Planner.Settings(context.Background())
-	if err != nil || st.Servings != 4 || len(st.FeedList()) != 2 || st.Targets != "fish>=2 dinners" || st.FewerItems != 3 || st.NeverBuy != "salt, sumac" {
+	if err != nil || st.Servings != 4 || len(st.FeedList()) != 2 || st.Targets != "fish>=2 dinners" || st.FewerItems != 3 || st.NeverBuy != "salt, sumac" || st.LunchAt != "11:30" {
 		t.Fatalf("%+v %v", st, err)
 	}
 	form.Set("targets", "unicorns>=2")

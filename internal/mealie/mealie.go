@@ -58,6 +58,11 @@ type Recipe struct {
 	UpdatedAt    string       `json:"updatedAt"`
 	Ingredients  []Ingredient `json:"recipeIngredient"`
 	Instructions []Step       `json:"recipeInstructions"`
+	Description  string       `json:"description"`
+	Image        Loose        `json:"image"` // changes with the picture; "" = none
+	Source       string       `json:"orgURL"`
+	Nutrition    *Nutrition   `json:"nutrition,omitempty"`
+	Notes        []Step       `json:"notes"`
 }
 
 // Organizer is a category or a tag.
@@ -69,6 +74,8 @@ type Organizer struct {
 }
 
 type Ingredient struct {
+	// Title is a heading over this and the lines after it: "For the sauce".
+	Title    string   `json:"title"`
 	Quantity *float64 `json:"quantity"`
 	Unit     *Unit    `json:"unit"`
 	Food     *Food    `json:"food"`
@@ -85,14 +92,16 @@ type Ref struct {
 
 type Unit struct {
 	Name             string  `json:"name"`
+	PluralName       string  `json:"pluralName,omitempty"`
 	StandardQuantity float64 `json:"standardQuantity"`
 	StandardUnit     string  `json:"standardUnit"`
 }
 
 type Food struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Label *Label `json:"label"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	PluralName string `json:"pluralName,omitempty"`
+	Label      *Label `json:"label"`
 	// Households that marked the food as "on hand".
 	OnHand []string `json:"householdsWithIngredientFood"`
 }

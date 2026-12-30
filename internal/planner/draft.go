@@ -80,7 +80,7 @@ func (p *Planner) draftNotice(ctx context.Context, now time.Time) error {
 
 // library reads every recipe with its ingredients. Details are kept in
 // memory until Mealie says the recipe changed.
-func (p *Planner) library(ctx context.Context, token string, st plan.Settings) ([]plan.Recipe, error) {
+func (p *Planner) library(ctx context.Context, token string, st plan.Settings, ahead preps) ([]plan.Recipe, error) {
 	all, err := p.Mealie.Recipes(ctx, token)
 	if err != nil {
 		return nil, err
@@ -109,6 +109,7 @@ func (p *Planner) library(ctx context.Context, token string, st plan.Settings) (
 			return nil, err
 		}
 		d := describe(full, st)
+		ahead.better(&d, r.UpdatedAt)
 		d.Suggested = state[r.ID] == "offered"
 		out = append(out, d)
 	}
@@ -170,6 +171,7 @@ type week struct {
 	all      []mealie.Entry
 	made     map[string]store.PlanEntry
 	undo     []func(context.Context) error // see putBack
+	ahead    preps
 }
 
 // mine reports whether the planner made this entry and nobody changed it.
@@ -256,7 +258,10 @@ func (p *Planner) readWeek(ctx context.Context, start string) (*week, error) {
 			}
 		}
 	}
-	lib, err := p.library(ctx, w.token, w.settings)
+	if w.ahead, err = p.Store.RecipePreps(ctx); err != nil {
+		return nil, err
+	}
+	lib, err := p.library(ctx, w.token, w.settings, w.ahead)
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +292,7 @@ func (p *Planner) planned(ctx context.Context, w *week) ([]*plan.Recipe, error) 
 			return nil, err
 		}
 		d := describe(full, w.settings)
+		w.ahead.better(&d, full.UpdatedAt)
 		d.Of = w.copies[d.ID]
 		out[i] = &d
 	}

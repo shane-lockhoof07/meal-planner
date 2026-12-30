@@ -465,7 +465,7 @@ func TestSwap(t *testing.T) {
 	f, h := withHome(t)
 	ctx := context.Background()
 	draft(t, f)
-	cs, err := f.p.Choices(ctx, testWeek, "mon-dinner")
+	cs, _, err := f.p.Choices(ctx, testWeek, "mon-dinner")
 	if err != nil || len(cs) != 11 {
 		t.Fatal(len(cs), err)
 	}
@@ -567,7 +567,7 @@ func TestSuggestions(t *testing.T) {
 	if err := f.p.judge(ctx, testWeek); err != nil || state() != "rejected" {
 		t.Fatal(err, state())
 	}
-	cs, _ := f.p.Choices(ctx, testWeek, slot)
+	cs, _, _ := f.p.Choices(ctx, testWeek, slot)
 	for _, c := range cs {
 		if c.ID == "good" {
 			t.Error("a refused recipe is offered again")

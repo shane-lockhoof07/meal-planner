@@ -11,7 +11,9 @@ package crypto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -123,6 +125,23 @@ func (k *Keyring) Open(context, sealed string) (string, error) {
 		return "", ErrBadCipher
 	}
 	return string(pt), nil
+}
+
+// Sign makes a short proof that this service wrote msg, for the use named by
+// context. A new master key makes the old proofs worthless.
+func (k *Keyring) Sign(context, msg string) string {
+	if !k.Configured() {
+		return ""
+	}
+	h := hmac.New(sha256.New, k.keys[k.current])
+	fmt.Fprintf(h, "sign:%d:%s:%s", len(context), context, msg)
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)[:24])
+}
+
+// Signed reports whether proof is Sign's for the same context and msg.
+func (k *Keyring) Signed(context, msg, proof string) bool {
+	want := k.Sign(context, msg)
+	return want != "" && hmac.Equal([]byte(want), []byte(proof))
 }
 
 // Version reports which key sealed a value (0 if unreadable).
