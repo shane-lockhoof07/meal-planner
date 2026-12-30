@@ -172,6 +172,8 @@ type week struct {
 	made     map[string]store.PlanEntry
 	undo     []func(context.Context) error // see putBack
 	ahead    preps
+	said     []store.Feedback      // about meals, the oldest first
+	taste    map[string]plan.Taste // by recipe, from that
 }
 
 // mine reports whether the planner made this entry and nobody changed it.
@@ -261,13 +263,17 @@ func (p *Planner) readWeek(ctx context.Context, start string) (*week, error) {
 	if w.ahead, err = p.Store.RecipePreps(ctx); err != nil {
 		return nil, err
 	}
+	if w.said, err = p.Store.Feedback(ctx); err != nil {
+		return nil, err
+	}
+	w.taste = tastes(w.said)
 	lib, err := p.library(ctx, w.token, w.settings, w.ahead)
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range lib {
 		if r.IsMain() {
-			r.Of = w.copies[r.ID]
+			r.Of, r.Taste = w.copies[r.ID], w.taste[r.ID]
 			r.DaysAgo = ago[r.Dish()]
 			w.byID[r.ID] = len(w.recipes)
 			w.recipes = append(w.recipes, r)
@@ -293,7 +299,7 @@ func (p *Planner) planned(ctx context.Context, w *week) ([]*plan.Recipe, error) 
 		}
 		d := describe(full, w.settings)
 		w.ahead.better(&d, full.UpdatedAt)
-		d.Of = w.copies[d.ID]
+		d.Of, d.Taste = w.copies[d.ID], w.taste[d.ID]
 		out[i] = &d
 	}
 	return out, nil
@@ -530,7 +536,7 @@ func (p *Planner) writePlan(ctx context.Context, w *week, prob plan.Problem, a p
 		switch {
 		case a[i] >= 0:
 			r := w.recipes[a[i]]
-			x := wanted{Entry: mealie.Entry{Date: w.date(s.Day), Type: s.Meal, RecipeID: r.ID, RecipeScale: plan.Scale(s, w.settings.Servings, r.Servings)}, requested: asked[i]}
+			x := wanted{Entry: mealie.Entry{Date: w.date(s.Day), Type: s.Meal, RecipeID: r.ID, RecipeScale: r.Scale(s, w.settings.Servings)}, requested: asked[i]}
 			if asked[i] {
 				x.why = "Someone asked for it."
 			} else if n, ok := ans.picks[i]; ok && n == a[i] {

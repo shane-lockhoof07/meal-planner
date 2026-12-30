@@ -93,8 +93,11 @@ func Understand(text string, recipes []Recipe) Wish {
 				all = false
 			}
 		}
-		if all && score/float64(len(want)) > best {
-			best, w.Recipe = score/float64(len(want)), i
+		if score /= float64(len(want)); r.Taste.Disliked {
+			score -= 0.9 // only when nothing else answers it as well
+		}
+		if all && score > best {
+			best, w.Recipe = score, i
 		}
 	}
 	if w.Recipe < 0 {

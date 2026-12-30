@@ -310,7 +310,7 @@ const choicesHTML = `{{define "body"}}
 <li><form method="post" action="/week/{{$p.Week}}/{{$p.Slot}}">
   <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="recipe" value="{{.ID}}">
   <div><b>{{.Name}}</b>{{if .New}} <span class="tag">New</span>{{end}}
-    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}{{if .Ahead}}<span>start it {{.Ahead}}</span>{{end}}</div></div>
+    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .Disliked}}<span class="over">you didn't like it</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}{{if .Ahead}}<span>start it {{.Ahead}}</span>{{end}}</div></div>
   <button class="small" aria-label="Use {{.Name}}">Use</button>
 </form></li>
 {{else}}<li class="hint">No main courses in Mealie yet.</li>

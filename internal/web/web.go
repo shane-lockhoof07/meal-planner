@@ -161,6 +161,7 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /in/{until}/{proof}/cook/{date}/{meal}", h.embedded(h.cook))
 	m.HandleFunc("POST /in/{until}/{proof}/cook/{date}/{meal}", h.embedded(h.cookDo))
 	m.HandleFunc("POST /in/{until}/{proof}/cook/{date}/{meal}/here", h.embedded(h.stillCooking))
+	m.HandleFunc("POST /in/{until}/{proof}/feedback/{date}/{meal}/{recipe}/{made}", h.feedback)
 	m.HandleFunc("GET /recipes", h.auth(h.recipes))
 	m.HandleFunc("POST /recipes", h.auth(h.importRecipe))
 	m.HandleFunc("GET /recipe/{recipe}", h.auth(h.recipe))

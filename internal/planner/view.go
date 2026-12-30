@@ -193,6 +193,7 @@ type Choice struct {
 	New      bool
 	DaysAgo  int
 	InWeek   bool
+	Disliked bool
 	Ahead    string // "Sat 4:10 PM", when it has to be started ahead
 }
 
@@ -239,7 +240,7 @@ func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, *p
 		if at := x.PrepStarts(w.settings, plan.Slots[i]); len(at) > 0 {
 			ahead = plan.LocalTime(w.day, at[0], time.Local).Format("Mon 3:04 PM")
 		}
-		out = append(out, Choice{Ahead: ahead, ID: x.ID, Name: x.Name, Minutes: x.Minutes, About: strings.Join(about, ", "), New: x.Suggested, DaysAgo: x.DaysAgo, InWeek: inWeek[x.ID]})
+		out = append(out, Choice{Ahead: ahead, ID: x.ID, Name: x.Name, Minutes: x.Minutes, About: strings.Join(about, ", "), New: x.Suggested, DaysAgo: x.DaysAgo, InWeek: inWeek[x.ID], Disliked: x.Taste.Disliked})
 	}
 	return out, now[i], nil
 }
@@ -292,7 +293,7 @@ func (p *Planner) setMeals(ctx context.Context, start string, changes []MealChan
 			} else {
 				return errors.New("that recipe isn't in Mealie any more")
 			}
-			e.Title, e.RecipeID, e.RecipeScale = "", c.RecipeID, plan.Scale(s, w.settings.Servings, r.Servings)
+			e.Title, e.RecipeID, e.RecipeScale = "", c.RecipeID, r.Scale(s, w.settings.Servings)
 			if c.Scale > 0 {
 				e.RecipeScale = c.Scale
 			}

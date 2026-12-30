@@ -262,6 +262,12 @@ func (s *solver) alone(sl Slot, r Recipe) float64 {
 	if r.BeforeShopping(s.Settings, sl) {
 		c += tooEarly
 	}
+	if r.Taste.Liked {
+		c -= 2 // as much as something to prefer: it doesn't come back sooner
+	}
+	if r.Taste.Disliked {
+		c += unwanted
+	}
 	return c
 }
 
@@ -435,10 +441,13 @@ func Alternatives(p Problem, week Plan, slot int) []int {
 // with room kept for whatever the targets ask for.
 func Shortlist(p Problem, max int, always map[int]bool) []int {
 	s := newSolver(p)
-	idx := make([]int, len(p.Recipes))
+	var idx []int
 	score := make([]float64, len(p.Recipes))
 	for r := range p.Recipes {
-		idx[r] = r
+		if p.Recipes[r].Taste.Disliked && !always[r] {
+			continue
+		}
+		idx = append(idx, r)
 		for i := range Slots {
 			score[r] += s.solo[i][r] / float64(len(Slots))
 		}
@@ -492,16 +501,8 @@ func Check(st Settings, week []*Recipe) []Progress {
 
 // Scale is how much of the recipe to make for a slot.
 func Scale(sl Slot, perMeal int, recipeServings float64) float64 {
-	need := float64(perMeal)
-	if sl.Leftovers {
-		need *= 2
-	}
-	if recipeServings <= 0 {
-		recipeServings = 4 // the usual, when the recipe doesn't say
-	}
 	// To the nearest quarter, never less than needed by more than a bite.
-	q := need / recipeServings * 4
-	n := float64(int(q + 0.9))
+	n := float64(int(quarters(sl, perMeal, recipeServings) + 0.9))
 	if n < 1 {
 		n = 1
 	}

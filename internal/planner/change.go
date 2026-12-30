@@ -588,6 +588,9 @@ next:
 		if r.DaysAgo > 0 {
 			fmt.Fprintf(&b, "; eaten %d days before", r.DaysAgo)
 		}
+		if r.Taste.Disliked {
+			b.WriteString("; they did NOT like it: only if they ask for this very dish")
+		}
 		if len(h.wrong) > 0 {
 			fmt.Fprintf(&b, "; BREAKS A RULE: %s", strings.Join(h.wrong, "; "))
 		}
