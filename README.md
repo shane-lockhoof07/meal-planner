@@ -113,6 +113,14 @@ they are. You can undo it, or save it as your version: a recipe of its own in Me
 planner counts as the same dish. Swaps and questions are kept for 60 days. A model can be wrong:
 go by your eyes, a thermometer and the label.
 
+**A small model for it.** `MEALS_COOK_MODEL` names a faster model for these questions. It's loaded when
+somebody opens the page, so the first answer doesn't wait for that, and stays while the page is in front
+or a timer runs. Ten minutes after the last sign of life model-hub loads its usual model again. This needs a model-hub with
+`/api/stand-in`; its other bulk work waits meanwhile. Swaps, safe temperatures and sums are looked up by the
+planner and given to the model with the question, so that it doesn't have to know them. Whether a
+model is good enough, you can measure: `meal-planner cook-eval qwen3.5:4b gemma4:26b` asks each the
+same questions about made-up recipes and shows how many it got right, and how fast.
+
 Other systems can link to `/open/cook/2026-12-27/dinner` (or `/open/cook` for the next meal):
 that passes on to the page with your sign-in, which a direct link from another site can't.
 

@@ -93,3 +93,22 @@ func TestLinksFromElsewhere(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOpenPageKeepsTheModelLoaded(t *testing.T) {
+	s := setup(t)
+	s.plan[1] = mealie.Entry{ID: 1, Date: "2026-12-17", Type: "dinner", RecipeID: "a", RecipeScale: 1}
+	s.withModel()
+	b := s.signIn()
+	const form = `action="/cook" id="here"`
+	if _, body, _ := b.do("GET", "/cook/2026-12-17/dinner", nil); strings.Contains(body, form) {
+		t.Error("there is nothing to keep loaded")
+	}
+	s.h.Planner.CookModel = "small"
+	if _, body, _ := b.do("GET", "/cook/2026-12-17/dinner", nil); !strings.Contains(body, form) {
+		t.Error("the page can't say that it's open")
+	}
+	if code, _, _ := b.do("POST", "/cook", url.Values{}); code != http.StatusNoContent {
+		t.Error(code)
+	}
+	s.h.Wait()
+}

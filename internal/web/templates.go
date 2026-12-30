@@ -445,6 +445,7 @@ const cookHTML = `{{define "body"}}
 {{else}}<p class="hint">Asking needs a model, and none is set up here.</p>{{end}}
 </section>
 
+{{if .Warm}}<form method="post" action="/cook" id="here" hidden><input type="hidden" name="csrf" value="{{$.CSRF}}"></form>{{end}}
 <div class="cookbar" hidden>
   <button type="button" class="second" data-go="-1">Back</button>
   <span id="where" hidden></span>

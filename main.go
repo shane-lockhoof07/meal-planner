@@ -17,6 +17,8 @@
 //	MEALS_MODELHUB_URL      model-hub's queue, for a model's help with the plan ("" = by the rules alone)
 //	MEALS_MODEL             which of its models                                (default "gemma4:26b")
 //	MEALS_CHANGE_MODEL      which one changes a week when asked; it must be able to call tools (default: MEALS_MODEL)
+//	MEALS_COOK_MODEL        a small, fast one for questions while cooking, loaded when the page
+//	                        is opened (default: MEALS_MODEL); compare them with cook-eval
 //	MEALS_WEB_LINK          the planner's page as your phone reaches it, over HTTPS; its path, if any,
 //	                        is where the page is served (https://host/meal-planner)
 //	MEALS_MEALIE_LINK       Mealie as your browser reaches it, for links to recipes
@@ -96,6 +98,8 @@ const usage = `meal-planner <command>
   ntfy-test <name>       send the request prompt to one person now
   password <name>        set a person's password for the page (asked for, hidden)
   ha-token [name]        make a read-only token for /api/today, /api/week and /api/recipe; shown once
+  cook-eval <model>...   ask models what people ask while cooking, and compare how often they are
+                         right and how fast; --no-facts asks without the planner's own facts
   status                 what is set up, and when the next step is
 `
 
@@ -130,7 +134,7 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 		"kroger-key": krogerKey, "shop": shop, "google-key": googleKey,
 		"plan": makePlan, "password": password, "ha-token": readerToken,
 		"requests": requests, "groceries": groceries, "person-add": personAdd,
-		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status,
+		"people": people, "ntfy-topic": ntfyTopic, "ntfy-off": ntfyOff, "ntfy-test": ntfyTest, "status": status, "cook-eval": cookEval,
 	}
 	f, ok := commands[cmd]
 	if !ok && cmd != "migrate" {
@@ -180,7 +184,7 @@ func run(ctx context.Context, log *slog.Logger, cmd string, args []string) error
 		p.Mealie = mealie.New(mealieURL)
 	}
 	p.HubURL, p.Model, p.WebLink = os.Getenv("MEALS_MODELHUB_URL"), env("MEALS_MODEL", "gemma4:26b"), os.Getenv("MEALS_WEB_LINK")
-	p.ChangeModel = os.Getenv("MEALS_CHANGE_MODEL")
+	p.ChangeModel, p.CookModel = os.Getenv("MEALS_CHANGE_MODEL"), os.Getenv("MEALS_COOK_MODEL")
 	if p.Defaults, err = defaults(); err != nil {
 		return err
 	}
@@ -681,6 +685,25 @@ func ntfyTest(ctx context.Context, p *planner.Planner, args []string) error {
 	return nil
 }
 
+func cookEval(ctx context.Context, p *planner.Planner, args []string) error {
+	var models []string
+	plain := false
+	for _, a := range args {
+		switch {
+		case a == "--no-facts":
+			plain = true
+		case strings.HasPrefix(a, "-"):
+			return fmt.Errorf("unknown option %s", a)
+		default:
+			models = append(models, a)
+		}
+	}
+	if len(models) == 0 {
+		return errors.New("name the models, e.g. cook-eval qwen3.5:4b gemma4:e4b " + p.Model)
+	}
+	return p.EvalModels(ctx, os.Stdout, models, plain)
+}
+
 func status(ctx context.Context, p *planner.Planner, _ []string) error {
 	next := p.PromptAt.Next(time.Now())
 	fmt.Printf("version         %s\n", version)
@@ -702,6 +725,9 @@ func status(ctx context.Context, p *planner.Planner, _ []string) error {
 		fmt.Println("model           off: run `meal-planner model-hub-token`")
 	} else {
 		fmt.Printf("model           %s\n", p.Model)
+		if p.Warms() {
+			fmt.Printf("while cooking   %s\n", p.CookModel)
+		}
 	}
 	if x, err := p.Store.Shop(ctx); err == nil {
 		fmt.Printf("aisles, prices  %s\n", x.Name)
