@@ -157,6 +157,13 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /cook/recipe/{recipe}", h.auth(h.cook))
 	m.HandleFunc("POST /cook/recipe/{recipe}", h.auth(h.cookDo))
 	m.HandleFunc("GET /open/{to...}", h.open)
+	m.HandleFunc("GET /recipes", h.auth(h.recipes))
+	m.HandleFunc("POST /recipes", h.auth(h.importRecipe))
+	m.HandleFunc("GET /recipe/{recipe}", h.auth(h.recipe))
+	m.HandleFunc("POST /recipe/{recipe}", h.auth(h.planRecipe))
+	m.HandleFunc("GET /recipe/{recipe}/edit", h.auth(h.editRecipe))
+	m.HandleFunc("POST /recipe/{recipe}/edit", h.auth(h.saveRecipe))
+	m.HandleFunc("GET /picture/{recipe}", h.picture)
 	m.HandleFunc("POST /requests", h.auth(h.request))
 	m.HandleFunc("GET /settings", h.auth(h.settings))
 	m.HandleFunc("POST /settings", h.auth(h.saveSettings))
@@ -369,6 +376,9 @@ var notices = map[string]string{
 	"calendar-test": "There is a test event in the calendar, about three minutes from now.",
 	"prep":          "Saved. The reminders and the calendar follow within ten minutes.",
 	"busy":          "The planner is busy. Try again in a few minutes.",
+	"edited":        "Saved, for good. If you changed ingredients, look over what Mealie read in them.",
+	"edit-undone":   "The recipe is as it was before the last edit.",
+	"imported":      "Here it is. Look over the ingredients: Mealie can misread some.",
 	"no-cooking":    "There is nothing left to cook today.",
 }
 

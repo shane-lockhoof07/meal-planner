@@ -68,6 +68,9 @@ func (s *site) other(w http.ResponseWriter, r *http.Request) {
 			items = append(items, name(id))
 		}
 		reply(map[string]any{"items": items, "total_pages": 1})
+	case strings.HasPrefix(p, "/api/media/"):
+		w.Header().Set("Content-Type", "image/webp")
+		io.WriteString(w, "a picture")
 	case strings.HasPrefix(p, "/api/recipes/"):
 		reply(name(strings.TrimPrefix(p, "/api/recipes/")))
 	case strings.HasSuffix(p, "/projects"):
@@ -266,7 +269,7 @@ func TestWeek(t *testing.T) {
 	if code != http.StatusOK || strings.Count(body, `class="meal recipe"`) != 9 || strings.Count(body, "Leftovers") != 5 {
 		t.Fatal(code, body)
 	}
-	if strings.Contains(body, "<a>") || !strings.Contains(body, "Dish &lt;a&gt;") || !strings.Contains(body, "https://mealie/g/home/r/a") {
+	if strings.Contains(body, "<a>") || !strings.Contains(body, "Dish &lt;a&gt;") || !strings.Contains(body, `href="/recipe/a"`) {
 		t.Error("names or links")
 	}
 	if strings.Contains(body, "<script") || !strings.Contains(h.Get("Content-Security-Policy"), "default-src 'none'") {

@@ -33,7 +33,7 @@ describes the behaviour the household relies on: read it before changing what th
   from: another version of a recipe (`planner/versions.go`), and a swap while cooking
   (`planner/cookask.go`), which counts for that one time. Both are checked, shown as an offer, and
   used only when somebody accepts them. What is kept becomes a recipe of its own: a model never
-  changes the original.
+  changes the original. Only a person does, on the recipe's edit page (`planner/recipes.go`), with undo.
 - **Privacy:** notifications carry only general words and counts, never dish names or
   requests, and those are not logged either. ntfy topics and tokens are stored encrypted.
 - **Targets are a guide, not allergy or medical advice.** Don't word anything as if it were.

@@ -115,6 +115,19 @@ go by your eyes, a thermometer and the label.
 Other systems can link to `/open/cook/2026-12-27/dinner` (or `/open/cook` for the next meal):
 that passes on to the page with your sign-in, which a direct link from another site can't.
 
+## Recipes
+
+Mealie reads recipes from the web and keeps them; you don't need its own page for the rest.
+"Recipes" lists them with their pictures and searches names, ingredients and tags. From a
+recipe you can cook it now for any number of people, or plan it for a meal of this week or the
+next. Give the address of a web page to add a recipe.
+
+"Edit the recipe" changes it for good, unlike a swap while cooking. You edit plain text:
+a line for each ingredient and an empty line between steps. Lines you don't touch keep
+everything Mealie knows about them; Mealie reads the amount and the food from the others, so look
+those over. The last edit of a recipe can be undone, until it's changed again. Deleting a
+recipe, its picture and its tags are still for Mealie.
+
 ## The grocery list
 
 Every recipe in next week's Mealie plan counts, times the scale set on the plan entry.

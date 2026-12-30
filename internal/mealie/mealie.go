@@ -58,6 +58,11 @@ type Recipe struct {
 	UpdatedAt    string       `json:"updatedAt"`
 	Ingredients  []Ingredient `json:"recipeIngredient"`
 	Instructions []Step       `json:"recipeInstructions"`
+	Description  string       `json:"description"`
+	Image        Loose        `json:"image"` // changes with the picture; "" = none
+	Source       string       `json:"orgURL"`
+	Nutrition    *Nutrition   `json:"nutrition,omitempty"`
+	Notes        []Step       `json:"notes"`
 }
 
 // Organizer is a category or a tag.

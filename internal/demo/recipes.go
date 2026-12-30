@@ -41,7 +41,7 @@ var units = map[string]bool{"pound": true, "cup": true, "ounce": true, "can": tr
 func recipe(name string, servings float64, minutes int, category string, lines ...string) mealie.Recipe {
 	slug := strings.ReplaceAll(strings.ToLower(name), " ", "-")
 	r := mealie.Recipe{ID: slug, Slug: slug, Name: name, Servings: servings, TotalTime: fmt.Sprintf("%d minutes", minutes),
-		UpdatedAt: "1", Categories: []mealie.Organizer{{Name: category, Slug: strings.ToLower(category)}}}
+		UpdatedAt: "1", Image: "1", Categories: []mealie.Organizer{{Name: category, Slug: strings.ToLower(category)}}}
 	for _, l := range lines {
 		amount, food, _ := strings.Cut(l, " ")
 		in := mealie.Ingredient{Quantity: new(float64), Display: l, OriginalText: l}
