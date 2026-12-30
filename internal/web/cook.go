@@ -17,9 +17,10 @@ import (
 	"meal-planner/internal/schedule"
 )
 
-// Cooking a meal: made for a phone beside the stove. The script shows one step
-// at a time, keeps the screen on and runs the timers; without it everything is
-// on one page and the forms work as they are.
+// Cooking a meal: made for a phone beside the stove. Everything is on one page.
+// The script keeps the screen on, runs the timers, remembers what is ticked and
+// puts the questions in a window over the recipe; without it the forms work as
+// they are.
 
 //go:embed static/cook.js
 var cookJS []byte
@@ -29,6 +30,41 @@ type cookPage struct {
 	Here, Back string
 	Waiting    bool // for an answer
 	Warm       bool // the page says every minute that it's still open
+	Embedded   bool // inside a dashboard; see embedded
+}
+
+// embedded lets a dashboard show a meal's page inside its own. The browser
+// brings no sign-in there, so the address has a proof for that meal instead
+// (planner.EmbedPath), and any site may be around it: one that doesn't have
+// the address can't show it.
+func (h *Handler) embedded(next handlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		headers(w)
+		w.Header().Del("X-Frame-Options")
+		w.Header().Set("Content-Security-Policy", cookPolicy("http: https:"))
+		proof := r.PathValue("proof")
+		if !h.Planner.EmbedProof(r.PathValue("date"), r.PathValue("meal"), r.PathValue("until"), proof, h.Now()) {
+			http.Error(w, "This page has expired. Close it and open the meal again.", http.StatusForbidden)
+			return
+		}
+		s := session{CSRF: proof}
+		if r.Method == http.MethodPost && !h.ownForm(w, r, &s) {
+			return
+		}
+		next(w, r, &s)
+	}
+}
+
+func cookPolicy(around string) string {
+	return "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors " + around + "; base-uri 'none'"
+}
+
+// here is the address of the page a request came from.
+func here(r *http.Request, m planner.CookMeal) string {
+	if proof := r.PathValue("proof"); proof != "" {
+		return "/in/" + r.PathValue("until") + "/" + proof + cookPath(m)
+	}
+	return cookPath(m)
 }
 
 // warm has the model for cooking loaded, without keeping the page waiting.
@@ -107,7 +143,7 @@ func (h *Handler) cook(w http.ResponseWriter, r *http.Request, s *session) {
 		return
 	}
 	p := h.page(s, v.Name)
-	p.Cook = &cookPage{CookView: v, Here: cookPath(v.CookMeal), Back: "/"}
+	p.Cook = &cookPage{CookView: v, Here: here(r, v.CookMeal), Back: "/", Embedded: r.PathValue("proof") != ""}
 	if day, err := time.Parse(dateOnly, v.Date); err == nil {
 		p.Cook.Back = "/week/" + schedule.ThisWeek(day)
 	}
@@ -119,7 +155,9 @@ func (h *Handler) cook(w http.ResponseWriter, r *http.Request, s *session) {
 	h.mu.Lock()
 	p.Cook.Waiting = h.asking[cookKey(v.CookMeal)]
 	h.mu.Unlock()
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	if !p.Cook.Embedded {
+		w.Header().Set("Content-Security-Policy", cookPolicy("'none'"))
+	}
 	h.render(w, http.StatusOK, "cook", p)
 }
 
@@ -138,7 +176,7 @@ func (h *Handler) cookDo(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	f, ctx := r.PostForm, r.Context()
 	back := func(e string) {
-		to := cookPath(m)
+		to := here(r, m)
 		if e != "" {
 			to += "?e=" + e
 		}

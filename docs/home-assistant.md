@@ -116,7 +116,13 @@ service_data: {date: '2026-01-04'}, return_response: true})`: `response.content`
 - `picture` and `cook` are paths. Put `http://HOST:PORT` before a picture's: it carries a proof,
   so it shows without signing in. Put the address where you sign in before `cook`'s: it opens the
   meal step by step.
+- `embed` is that page to show inside a dashboard, in an `<iframe allow="screen-wake-lock *; autoplay *">`.
+  It needs no sign-in: the address is good for that one meal, for a day and a half. On a dashboard opened
+  over `http`, put `http://HOST:PORT` before it; over `https` the browser only takes an `https` address. The page posts `meals:ready` to the
+  window around it once it runs, and `meals:close` when somebody closes it. The browser keeps the
+  screen on only when both the dashboard and the page are on `https`.
 
-The token can only read. It travels in the clear over plain `http`, so use that on your own
+The token can only read, but the week has the `embed` addresses: whoever has it can also do what
+the page to cook from can (ask, swap for that time, and save a version as a new recipe). It travels in the clear over plain `http`, so use that on your own
 network only. The grocery list itself can be shown with Vikunja's CalDAV and Home
 Assistant's CalDAV integration.

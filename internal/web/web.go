@@ -158,6 +158,9 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("GET /cook/recipe/{recipe}", h.auth(h.cook))
 	m.HandleFunc("POST /cook/recipe/{recipe}", h.auth(h.cookDo))
 	m.HandleFunc("GET /open/{to...}", h.open)
+	m.HandleFunc("GET /in/{until}/{proof}/cook/{date}/{meal}", h.embedded(h.cook))
+	m.HandleFunc("POST /in/{until}/{proof}/cook/{date}/{meal}", h.embedded(h.cookDo))
+	m.HandleFunc("POST /in/{until}/{proof}/cook/{date}/{meal}/here", h.embedded(h.stillCooking))
 	m.HandleFunc("GET /recipes", h.auth(h.recipes))
 	m.HandleFunc("POST /recipes", h.auth(h.importRecipe))
 	m.HandleFunc("GET /recipe/{recipe}", h.auth(h.recipe))
@@ -236,22 +239,30 @@ func (h *Handler) auth(next handlerFunc) http.HandlerFunc {
 			return
 		}
 		if r.Method == http.MethodPost {
-			if !sameOrigin(r) {
-				http.Error(w, "Refused: the form came from another site.", http.StatusForbidden)
-				return
-			}
-			r.Body = http.MaxBytesReader(w, r.Body, maxForm)
-			if err := r.ParseForm(); err != nil {
-				http.Error(w, "That form couldn't be read.", http.StatusBadRequest)
-				return
-			}
-			if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(s.CSRF)) != 1 {
-				http.Error(w, "Refused: the form has expired. Reload the page and try again.", http.StatusForbidden)
+			if !h.ownForm(w, r, &s) {
 				return
 			}
 		}
 		next(w, r, &s)
 	}
+}
+
+// ownForm reads a form, and answers when it isn't one of this page's own.
+func (h *Handler) ownForm(w http.ResponseWriter, r *http.Request, s *session) bool {
+	if !sameOrigin(r) {
+		http.Error(w, "Refused: the form came from another site.", http.StatusForbidden)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "That form couldn't be read.", http.StatusBadRequest)
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("csrf")), []byte(s.CSRF)) != 1 {
+		http.Error(w, "Refused: the form has expired. Reload the page and try again.", http.StatusForbidden)
+		return false
+	}
+	return true
 }
 
 // sameOrigin: a browser sends Origin (or at least Referer) with a POST; if
