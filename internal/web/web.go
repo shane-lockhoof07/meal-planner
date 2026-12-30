@@ -147,6 +147,7 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /settings", h.auth(h.saveSettings))
 	m.HandleFunc("POST /settings/password", h.auth(h.password))
 	m.HandleFunc("GET /api/today", h.today)
+	m.HandleFunc("GET /api/meals", h.meals)
 }
 
 func asset(kind string, b []byte) http.HandlerFunc {
@@ -647,20 +648,47 @@ func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
 
 // ---- for other systems
 
-func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
+// reader lets a request with a read-only token through, and answers any other.
+func (h *Handler) reader(w http.ResponseWriter, r *http.Request) bool {
 	headers(w)
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || len(token) != 43 {
 		http.Error(w, "a token is needed", http.StatusUnauthorized)
-		return
+		return false
 	}
 	known, err := h.Store.ReaderKnown(r.Context(), HashToken(token))
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return
+		return false
 	}
 	if !known {
 		http.Error(w, "unknown token", http.StatusUnauthorized)
+	}
+	return known
+}
+
+// meals is the planned lunches and dinners with their ingredients, for a food
+// diary.
+func (h *Handler) meals(w http.ResponseWriter, r *http.Request) {
+	if !h.reader(w, r) {
+		return
+	}
+	out, err := h.Planner.Meals(r.Context(), r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	if errors.Is(err, planner.ErrDays) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		h.Log.Error("meals", "err", err)
+		http.Error(w, "unavailable", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"meals": out})
+}
+
+func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
+	if !h.reader(w, r) {
 		return
 	}
 	t, err := h.Planner.Today(r.Context(), h.Now())

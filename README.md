@@ -84,6 +84,10 @@ Tailscale Serve; don't put it on the public internet.
 For Home Assistant and the like, `GET /api/today` gives the week, tonight's dinner and the
 number of open groceries, with a read-only token: see [docs/home-assistant.md](docs/home-assistant.md).
 
+For a food diary, `GET /api/meals?from=2026-12-20&to=2026-12-21` gives the lunches and dinners of up to
+eight days with their recipes' servings and ingredient amounts. Leftovers point at the dinner they came
+from. It takes the same kind of token; make one of its own with `meal-planner ha-token <name>`.
+
 ## The grocery list
 
 Every recipe in next week's Mealie plan counts, times the scale set on the plan entry.

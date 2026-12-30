@@ -1,6 +1,6 @@
 # Deny everything, then allow exactly what the service needs:
 #
-#   you          -> meal-planner:8080 (the page, /api/today)
+#   you          -> meal-planner:8080 (the page, /api/today, /api/meals)
 #   meal-planner -> postgres:5432
 #                -> Vikunja (namespace vikunja, :3456)
 #                -> Mealie (namespace mealie, :9000)

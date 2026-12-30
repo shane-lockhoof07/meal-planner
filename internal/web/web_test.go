@@ -344,6 +344,43 @@ func TestSummary(t *testing.T) {
 	}
 }
 
+func TestTheMealsFeed(t *testing.T) {
+	s := setup(t)
+	s.plan[1] = mealie.Entry{ID: 1, Date: "2026-12-17", Type: "dinner", RecipeID: "a", RecipeScale: 2}
+	s.plan[2] = mealie.Entry{ID: 2, Date: "2026-12-18", Type: "lunch", Title: "Leftovers", Text: "From Thursday's dinner."}
+	s.plan[3] = mealie.Entry{ID: 3, Date: "2026-12-18", Type: "dinner", Title: "Eating out"}
+	s.plan[4] = mealie.Entry{ID: 4, Date: "2026-12-18", Type: "side", Title: "Cook ahead"}
+	token := NewToken()
+	if err := s.h.Store.SetReader(context.Background(), "diary", HashToken(token)); err != nil {
+		t.Fatal(err)
+	}
+	b := &browser{s: s}
+	const day = "/api/meals?from=2026-12-18&to=2026-12-18"
+	if code, _, _ := b.do("GET", day, nil); code != http.StatusUnauthorized {
+		t.Error("open without a token:", code)
+	}
+	get := func(path string) (int, []planner.FeedMeal) {
+		code, body, _ := b.do("GET", path, nil, "Authorization", "Bearer "+token)
+		var got struct{ Meals []planner.FeedMeal }
+		_ = json.Unmarshal([]byte(body), &got)
+		return code, got.Meals
+	}
+	// Leftovers are the dinner they came from, even when that was the day
+	// before the first one asked for. Eating out and notes have no recipe.
+	code, got := get(day)
+	if code != http.StatusOK || len(got) != 1 || got[0].ID != 2 || !got[0].Leftovers || got[0].RecipeID != "a" || got[0].Name != "Dish <a>" {
+		t.Errorf("%d %+v", code, got)
+	}
+	if _, got := get("/api/meals?from=2026-12-17&to=2026-12-18"); len(got) != 2 {
+		t.Errorf("two days: %+v", got)
+	}
+	for _, q := range []string{"", "?from=2026-12-18", "?from=2026-12-18&to=2026-12-17", "?from=2026-12-01&to=2026-12-30"} {
+		if code, _ := get("/api/meals" + q); code != http.StatusBadRequest {
+			t.Errorf("%q: %d", q, code)
+		}
+	}
+}
+
 func TestVersionPage(t *testing.T) {
 	s := setup(t)
 	b := s.signIn()
