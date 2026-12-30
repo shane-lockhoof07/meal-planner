@@ -170,7 +170,7 @@ const weekHTML = `{{define "body"}}
 {{if eq .Recipes 0}}
 <section><h2>No recipes yet</h2><p><a href="/recipes">Add some main courses</a>; about nine fill a week without repeats.</p></section>
 {{end}}
-{{if and .ShopBy (lt .Today .Week)}}<p class="notice">Shop before {{.ShopBy}}: a meal has to be started then.</p>{{end}}
+{{if and .ShopBy (lt $p.Today $p.Week)}}<p class="notice">Shop before {{.ShopBy}}: a meal has to be started then.</p>{{end}}
 <div class="days">
 {{range .Days}}
 <section class="day{{if eq .Date $p.Today}} today{{end}}">
