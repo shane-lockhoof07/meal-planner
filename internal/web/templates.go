@@ -121,7 +121,7 @@ const layoutHTML = `<!DOCTYPE html>
 {{end}}<script src="/cook.js?v={{.Version}}" defer></script>
 {{end}}</head>
 <body{{if .Cook}} class="cooking"{{end}}>
-<header>
+{{if not (and .Cook .Cook.Embedded)}}<header>
   <a class="brand" href="/">meals</a>
   {{if .Person}}
   <nav>
@@ -135,7 +135,7 @@ const layoutHTML = `<!DOCTYPE html>
     </form>
   </nav>
   {{end}}
-</header>
+</header>{{end}}
 <main>
 {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
@@ -378,18 +378,16 @@ const prepHTML = `{{define "body"}}
 
 const cookHTML = `{{define "body"}}
 {{with .Cook}}
-<div id="cook" data-key="{{.Date}}/{{.Meal}}/{{.RecipeID}}">
+<div id="cook" data-key="{{.Date}}/{{.Meal}}/{{.RecipeID}}"{{if .Embedded}} data-embedded{{end}}>
+<div class="cooktop">
 <div class="cookhead">
-  <a class="close" href="{{.Back}}" aria-label="Close">✕</a>
+  <a class="close" href="{{if .Embedded}}{{.Here}}{{else}}{{.Back}}{{end}}" aria-label="Close">✕</a>
   <div><h1>{{.Name}}</h1><p class="hint">{{.Serves}}{{if .Swaps}} · changed this time{{end}}</p></div>
 </div>
-<div class="tabs" role="tablist" hidden>
-  <button type="button" role="tab" data-tab="things">Ingredients</button>
-  <button type="button" role="tab" data-tab="steps">Steps</button>
-  <button type="button" role="tab" data-tab="ask">Ask</button>
-</div>
-<p class="error" id="trouble" role="alert" hidden></p>
 <div id="timers" aria-live="polite"></div>
+<p class="error" id="trouble" role="alert" hidden></p>
+</div>
+<p class="hint" id="dims" hidden>The screen can't be kept on here. Timers only sound while it is on.</p>
 
 <section id="things">
 <h2>Ingredients</h2>
@@ -397,7 +395,7 @@ const cookHTML = `{{define "body"}}
 {{if .Swaps}}<div class="offer"><p><b>Changed for this time only</b></p>
 <ul>{{range .Swaps}}<li>{{.Say}}</li>{{end}}</ul>
 <div class="row"><form method="post" action="{{$.Cook.Here}}" data-live>{{template "cookform" $}}<button class="second small" name="do" value="undo">Undo the last change</button></form></div>
-{{if .SavedID}}<p>Saved as <a href="/recipe/{{.SavedID}}">{{.SavedName}}</a>.</p>
+{{if .SavedID}}<p>Saved as {{if .Embedded}}{{.SavedName}}{{else}}<a href="/recipe/{{.SavedID}}">{{.SavedName}}</a>{{end}}.</p>
 {{else}}<details><summary>Save as my version</summary><form method="post" action="{{$.Cook.Here}}" data-live class="ask">{{template "cookform" $}}
 <label>Its name <input name="name" maxlength="120" value="{{.SaveAs}}" required></label><button class="small" name="do" value="save">Save</button></form>
 <p class="hint">It becomes a recipe of its own beside this one, which stays as it is.</p></details>{{end}}
@@ -415,7 +413,7 @@ const cookHTML = `{{define "body"}}
 {{if .Scaled}}<p class="hint">Amounts written in the steps are for the recipe as it is. Go by the ones under each step: they're for this meal.</p>{{end}}
 {{$n := len .Steps}}
 {{range .Steps}}<article class="step" data-step="{{.N}}">
-<h3>{{.N}} <span class="hint">of {{$n}}</span>{{if .Title}} · {{.Title}}{{end}}</h3>
+<div class="stephead"><h3>{{.N}} <span class="hint">of {{$n}}</span>{{if .Title}} · {{.Title}}{{end}}</h3><label class="check" hidden><input type="checkbox" data-done="{{.N}}" aria-label="Step {{.N}} is done"> Done</label></div>
 <p class="do">{{.Text}}</p>
 {{if .Timers}}<p class="timers">{{range .Timers}}<button type="button" class="second" data-timer="{{.Seconds}}" data-label="{{.Label}}" hidden>⏱ {{.Label}}</button> {{end}}</p>{{end}}
 {{if .Uses}}<ul class="uses">{{range .Uses}}<li>{{.}}</li>{{end}}</ul>{{end}}
@@ -424,7 +422,7 @@ const cookHTML = `{{define "body"}}
 </section>
 
 <section id="ask"{{if .Waiting}} data-waiting{{end}}>
-<h2>Ask while you cook</h2>
+<div class="askhead"><h2>Ask while you cook</h2><button type="button" class="second small" id="shut" hidden>Close</button></div>
 <div id="chat">
 {{range $i, $t := .Chat}}<div class="turn{{if .You}} you{{else}} said{{end}}{{if .Failed}} failed{{end}}"><p>{{.Text}}</p>
 {{with .Offer}}<div class="offer"><ul>{{range .Swaps}}<li><b>{{.Say}}</b>{{if .Why}}<div class="hint">{{.Why}}</div>{{end}}</li>{{end}}</ul>
@@ -445,12 +443,8 @@ const cookHTML = `{{define "body"}}
 {{else}}<p class="hint">Asking needs a model, and none is set up here.</p>{{end}}
 </section>
 
-{{if .Warm}}<form method="post" action="/cook" id="here" hidden><input type="hidden" name="csrf" value="{{$.CSRF}}"></form>{{end}}
-<div class="cookbar" hidden>
-  <button type="button" class="second" data-go="-1">Back</button>
-  <span id="where" hidden></span>
-  <button type="button" data-go="1">Next</button>
-</div>
+{{if .Warm}}<form method="post" action="{{if .Embedded}}{{.Here}}/here{{else}}/cook{{end}}" id="here" hidden><input type="hidden" name="csrf" value="{{$.CSRF}}"></form>{{end}}
+<button type="button" id="bubble" aria-controls="ask" aria-expanded="false" hidden>💬 Ask</button>
 </div>
 {{end}}
 {{end}}
@@ -660,8 +654,7 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }
 .cooking > header { display: none; } .cooking main { max-width: 44rem; padding-bottom: 7rem; }
 .cookhead { display: flex; gap: .8rem; align-items: center; } .cookhead h1, .cookhead p { margin: 0; }
 .close { flex: none; width: 3rem; height: 3rem; line-height: 3rem; text-align: center; border-radius: 50%; background: var(--card); border: 1px solid var(--line); text-decoration: none; font-size: 1.2rem; }
-.tabs { display: flex; gap: .4rem; margin: .8rem 0; } .tabs button { flex: 1; min-height: 3rem; background: transparent; color: var(--fg); border-color: var(--line); padding: .4rem; }
-.tabs button[aria-selected=true] { background: var(--accent); color: var(--on); border-color: var(--accent); } .tabs .news::after { content: " ●"; color: var(--warn); }
+.cooktop { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: .5rem 0; margin-top: -.5rem; }
 .things { list-style: none; padding: 0; margin: 0; font-size: 1.1rem; } .things li { display: flex; align-items: center; gap: .6rem; border-top: 1px solid var(--line); }
 .things .heading { font-weight: 700; padding: .9rem 0 .4rem; border: 0; }
 .things label { flex: 1; margin: 0; padding: .7rem 0; color: var(--fg); font-size: inherit; align-items: center; } .things input { width: 1.4rem !important; height: 1.4rem; flex: none; }
@@ -669,9 +662,13 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; }
 .step { border-top: 1px solid var(--line); padding: .8rem 0; } .step h3 { margin: 0; font-size: 1.05rem; color: var(--accent); }
 .do { font-size: 1.45rem; line-height: 1.45; margin: .5rem 0 1rem; } .timers button { min-height: 3rem; font-size: 1.1rem; margin: 0 .4rem .4rem 0; }
 .uses { list-style: none; margin: 0; padding: .6rem .9rem; border-radius: 10px; background: var(--bg); font-size: 1.1rem; } .uses li { padding: .2rem 0; }
-.scripted .step { border: 0; padding: 0; } .scripted #steps > h2, .scripted #things > h2, .scripted #ask > h2 { display: none; }
-.cookbar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: .8rem; background: var(--card); border-top: 1px solid var(--line);
-  padding: .7rem 1rem calc(.7rem + env(safe-area-inset-bottom)); } .cookbar button { flex: 1; min-height: 3.6rem; font-size: 1.2rem; } .cookbar span { color: var(--dim); white-space: nowrap; }
+.step { scroll-margin-top: 6rem; } .stephead { display: flex; justify-content: space-between; align-items: center; gap: .8rem; } .stephead label { margin: 0; min-height: 3rem; padding: 0 .2rem; align-items: center; font-size: 1.05rem; } .stephead input { width: 1.5rem !important; height: 1.5rem; }
+.step.over { opacity: .5; } .step.over .do { font-size: 1.1rem; }
+#bubble { position: fixed; z-index: 3; right: max(1rem, calc(50vw - 21rem)); bottom: calc(1rem + env(safe-area-inset-bottom)); min-height: 3.5rem; padding: 0 1.3rem; border-radius: 1.75rem; font-size: 1.15rem; box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
+#bubble.news::after { content: ""; position: absolute; top: .1rem; right: .1rem; width: 1rem; height: 1rem; border-radius: 50%; background: var(--warn); border: 2px solid var(--bg); }
+.askhead { display: flex; justify-content: space-between; align-items: center; } .askhead h2 { margin: 0; }
+.scripted #ask { position: fixed; z-index: 4; right: max(0px, calc(50vw - 22rem)); bottom: 0; width: min(100%, 27rem); max-height: 80vh; max-height: 80dvh; margin: 0; display: flex; flex-direction: column; border-radius: 18px 18px 0 0; box-shadow: 0 -6px 30px rgba(0, 0, 0, .35); padding-bottom: calc(.8rem + env(safe-area-inset-bottom)); }
+.scripted #chat { overflow-y: auto; overscroll-behavior: contain; min-height: 3rem; } .scripted #ask > .hint { margin: .5rem 0 0; font-size: .8rem; }
 .turn { margin: .6rem 0; max-width: 92%; } .turn > p { margin: 0; padding: .6rem .9rem; border-radius: 14px; background: var(--bg); font-size: 1.12rem; }
 .turn.you { margin-left: auto; width: fit-content; } .turn.you > p { background: var(--accent); color: var(--on); } .turn.failed > p { color: var(--bad); }
 .turn .offer { margin: .5rem 0 0; } .turn .offer button { min-height: 3rem; } .thinking { color: var(--dim); }

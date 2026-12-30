@@ -99,12 +99,12 @@ what a dashboard needs to show the week with its pictures: see [docs/home-assist
 ## Cooking
 
 "Cook" beside a meal, or in the menu for what is next today, opens it for a phone beside the
-stove: the ingredients to tick off, then one step at a time in large letters, with the amounts
+stove: the ingredients to tick off, then the steps under each other in large letters, with the amounts
 that step uses for as many as you cook for, and a button for each time it mentions. The screen stays on while
 it's open. Timers sound only while the page is open too, so leave it in front for those. Your place, ticks and timers are kept
 on that phone.
 
-**Asking.** With a model, "Ask" answers questions about the recipe and the step you're at, and
+**Asking.** With a model, the "Ask" bubble answers questions about the recipe and the step you're at, and
 "Don't have it" beside an ingredient looks for something else. A swap comes with its amounts and
 with the steps rewritten. It's checked (nothing you keep out, no step that still uses what is
 gone), and it says when it brings in a common allergen, going by the names. Nothing changes until
