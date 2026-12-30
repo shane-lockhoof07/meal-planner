@@ -169,6 +169,8 @@ func (h *Handler) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /settings", h.auth(h.saveSettings))
 	m.HandleFunc("POST /settings/password", h.auth(h.password))
 	m.HandleFunc("GET /api/today", h.today)
+	m.HandleFunc("GET /api/week", h.boardWeek)
+	m.HandleFunc("GET /api/recipe/{recipe}", h.boardRecipe)
 }
 
 func asset(kind string, b []byte) http.HandlerFunc {
@@ -686,20 +688,27 @@ func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
 
 // ---- for other systems
 
-func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
+// reader lets a request with a read-only token through, and answers any other.
+func (h *Handler) reader(w http.ResponseWriter, r *http.Request) bool {
 	headers(w)
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || len(token) != 43 {
 		http.Error(w, "a token is needed", http.StatusUnauthorized)
-		return
+		return false
 	}
 	known, err := h.Store.ReaderKnown(r.Context(), HashToken(token))
 	if err != nil {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
-		return
+		return false
 	}
 	if !known {
 		http.Error(w, "unknown token", http.StatusUnauthorized)
+	}
+	return known
+}
+
+func (h *Handler) today(w http.ResponseWriter, r *http.Request) {
+	if !h.reader(w, r) {
 		return
 	}
 	t, err := h.Planner.Today(r.Context(), h.Now())

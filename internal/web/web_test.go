@@ -42,7 +42,7 @@ func (s *site) other(w http.ResponseWriter, r *http.Request) {
 	reply := func(v any) { json.NewEncoder(w).Encode(v) }
 	name := func(id string) mealie.Recipe {
 		one := 1.0
-		return mealie.Recipe{ID: id, Slug: id, Name: "Dish <" + id + ">", UpdatedAt: "1", Servings: 4, Ingredients: []mealie.Ingredient{{Quantity: &one, Food: &mealie.Food{ID: "c", Name: "cod"}}}}
+		return mealie.Recipe{ID: id, Slug: id, Name: "Dish <" + id + ">", UpdatedAt: "1", Image: "1", Servings: 4, Ingredients: []mealie.Ingredient{{Quantity: &one, Food: &mealie.Food{ID: "c", Name: "cod"}}}}
 	}
 	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}
 	switch p := r.URL.Path; {

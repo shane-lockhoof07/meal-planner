@@ -129,29 +129,23 @@ func (p *Planner) Recipe(ctx context.Context, id string) (RecipeView, error) {
 }
 
 func facts(n *mealie.Nutrition) []string {
-	if n == nil {
-		return nil
-	}
+	have := perServing(n)
 	var out []string
-	for _, x := range []struct {
-		v          mealie.Loose
-		unit, name string
-	}{{n.Calories, "", "calories"}, {n.Protein, " g", "protein"}, {n.Carbohydrates, " g", "carbs"}, {n.Fat, " g", "fat"}} {
-		if q := firstNumber(string(x.v)); q != "" {
-			out = append(out, q+x.unit+" "+x.name)
+	for _, x := range [][2]string{{"calories", " "}, {"protein", " g "}, {"carbs", " g "}, {"fat", " g "}} {
+		if q, ok := have[x[0]]; ok {
+			out = append(out, fmt.Sprint(q)+x[1]+x[0])
 		}
 	}
 	return out
 }
 
-func firstNumber(s string) string {
+// leadingNumber: "512.4 kcal" is 512.4.
+func leadingNumber(s string) string {
 	s = strings.TrimSpace(s)
-	end := strings.IndexFunc(s, func(c rune) bool { return (c < '0' || c > '9') && c != '.' })
-	if end >= 0 {
+	if end := strings.IndexFunc(s, func(c rune) bool { return (c < '0' || c > '9') && c != '.' }); end >= 0 {
 		s = s[:end]
 	}
-	whole, _, _ := strings.Cut(s, ".")
-	return whole
+	return s
 }
 
 // PlanOptions lists the meals from today on, this week and the next, and what

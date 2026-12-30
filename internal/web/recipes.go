@@ -152,9 +152,6 @@ func (h *Handler) saveRecipe(w http.ResponseWriter, r *http.Request, s *session)
 	h.render(w, status, "edit", p)
 }
 
-// PictureContext is what a picture's proof is for; see picture.
-const PictureContext = "picture"
-
 // picture passes a recipe's picture on from Mealie. Another system's page,
 // such as a dashboard, can't sign in for one: its links carry a proof (k)
 // that this service made them.
@@ -177,7 +174,7 @@ func (h *Handler) picture(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = w.Write(b)
 	}
-	if h.Planner.Keys.Signed(PictureContext, id, r.URL.Query().Get("k")) {
+	if h.Planner.PictureProof(id, r.URL.Query().Get("k")) {
 		headers(w)
 		show(w, r, nil)
 		return
