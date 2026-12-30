@@ -48,6 +48,10 @@ type BoardMeal struct {
 	Swaps    []string       `json:"swaps,omitempty"` // for this time only
 	// Of leftovers: the dinner they come from.
 	From *BoardFrom `json:"from,omitempty"`
+	// Of a meal whose day has come: where to send what people thought of it.
+	Rate     string         `json:"rate,omitempty"`
+	Feedback *BoardFeedback `json:"feedback,omitempty"`
+	Last     *BoardFeedback `json:"last_feedback,omitempty"` // on the same recipe, the time before
 }
 
 type BoardFrom struct {
@@ -202,6 +206,14 @@ func (p *Planner) Board(ctx context.Context, date string, now time.Time) (Board,
 		m.Name, m.RecipeID, m.Minutes, m.Serves = r.Name, r.ID, plan.Describe(r).Minutes, servings(e.RecipeScale, r.Servings)
 		m.Picture, m.Large, m.Facts = p.PicturePath(r, false), p.PicturePath(r, true), perServing(r.Nutrition)
 		m.Swaps = swaps[e.Date+"/"+e.Type+"/"+r.ID]
+		m.Feedback, m.Last = feedbackOn(w.said, e.Date, e.Type, r.ID)
+		if e.Date <= now.Format(dateOnly) {
+			s := plan.Slot{}
+			if inSlot {
+				s = plan.Slots[i]
+			}
+			m.Rate = p.FeedbackPath(MealSaid{e.Date, e.Type, r.ID, plan.Share(s, w.settings.Servings, r.Servings, e.RecipeScale)}, now)
+		}
 		if e.Type == "lunch" || e.Type == "dinner" {
 			m.Cook = "/open/cook/" + e.Date + "/" + e.Type
 			m.Embed = p.EmbedPath(e.Date, e.Type, now)

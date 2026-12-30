@@ -43,6 +43,17 @@ promise: what you plan or ask for comes first, and it takes recipes that have a 
 - What you put in the plan, or changed in it, stays. Only the planner's own untouched
   entries are replaced by a new draft.
 
+**What you thought of it.** A dashboard can ask how a meal was ([Home
+Assistant](docs/home-assistant.md)), and the next draft goes by the last answer:
+
+- *Not liked*: it isn't planned again, unless you ask for it or put it there yourself.
+- *Liked*: preferred a little; it doesn't come back sooner.
+- *Servings too small* or *too big*: about a quarter more or less than there was that time (at
+  least a quarter of the recipe, and at most double or half of what the settings ask for). The
+  groceries and the amounts you cook by follow.
+
+The recipe in Mealie stays as it is, and so does a plan that has been made already.
+
 **Starting ahead.** Beans that soak for a night or meat that marinates can't wait until you
 start to cook. The planner reads that in a recipe's steps, first by their words and, with a
 model, again in the night after a recipe is added or changed. It counts back from when you

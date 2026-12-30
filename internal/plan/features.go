@@ -26,6 +26,7 @@ type Recipe struct {
 	Buys           []Buy    // what it puts on the grocery list
 	Of             string   // the recipe this is a version of; "" = none
 	Prep           []Prep   // what to start ahead, in the recipe's order
+	Taste          Taste    // what they said about it
 }
 
 // Dish is the same for a recipe and its versions: eating the one is eating

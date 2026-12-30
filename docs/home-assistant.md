@@ -121,8 +121,14 @@ service_data: {date: '2026-01-04'}, return_response: true})`: `response.content`
   over `http`, put `http://HOST:PORT` before it; over `https` the browser only takes an `https` address. The page posts `meals:ready` to the
   window around it once it runs, and `meals:close` when somebody closes it. The browser keeps the
   screen on only when both the dashboard and the page are on `https`.
+- `rate` is where to send what people thought of a meal; a meal has it from its day on. Put the address
+  before it as with `embed`, and send a form by POST: `fetch(address, {method: 'POST', body: new
+  URLSearchParams({liked: 'yes', size: 'right'})})`. `liked` is `yes`, `no` or empty, `size` (of the
+  servings) `small`, `right`, `big` or empty. Each time replaces what was said about that meal. It comes
+  back as the meal's `feedback`, and as `last_feedback`, with its `date`, when the recipe is planned again.
+  The next plan goes by it: see "What you thought of it" in the README.
 
-The token can only read, but the week has the `embed` addresses: whoever has it can also do what
-the page to cook from can (ask, swap for that time, and save a version as a new recipe). It travels in the clear over plain `http`, so use that on your own
+The token can only read, but the week has the `embed` and `rate` addresses: whoever has it can also do what
+the page to cook from can (ask, swap for that time, and save a version as a new recipe), and give feedback. It travels in the clear over plain `http`, so use that on your own
 network only. The grocery list itself can be shown with Vikunja's CalDAV and Home
 Assistant's CalDAV integration.

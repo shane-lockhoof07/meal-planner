@@ -142,6 +142,6 @@ func ResetForTests(ctx context.Context, s *Store) error {
 		return errors.New("refusing to reset database " + name + ": not a test database")
 	}
 	_, err := s.db.ExecContext(ctx, `TRUNCATE people, connections, notices, grocery_items, runs,
-		plan_entries, drafts, suggestions, settings, sessions, readers, versions, recipe_copies, shop, shelf_finds, recipe_prep, prep_events, cooking, recipe_edits RESTART IDENTITY CASCADE`)
+		plan_entries, drafts, suggestions, settings, sessions, readers, versions, recipe_copies, shop, shelf_finds, recipe_prep, prep_events, cooking, recipe_edits, feedback RESTART IDENTITY CASCADE`)
 	return err
 }
