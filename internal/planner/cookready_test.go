@@ -146,3 +146,29 @@ func TestAnAllergyIsAnsweredByTheNames(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatIsCalledFreeOfSomethingGetsTheLabel(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Use tamari instead of soy sauce to get a similar flavor without the gluten.": true,
+		"Use sunflower seed butter as a safe nut-free substitute for the tahini.":     true,
+		"Tamari is usually gluten-free, but read the label.":                          false,
+		"Simmer it without the lid for 5 minutes.":                                    false,
+		"There are no eggs to beat, so go on.":                                        false,
+	} {
+		c, sent := evalCooking("how long", "Any tips?"), [][]modelhub.Message{}
+		b, _ := json.Marshal(map[string]any{"answer": text, "changes": []any{}, "steps": []any{}})
+		turn, err := c.reply(context.Background(), plan.Defaults(), 0, says(&sent, string(b)))
+		if err != nil || strings.HasSuffix(turn.Text, "go by the label.") != want {
+			t.Errorf("%q %v", turn.Text, err)
+		}
+	}
+}
+
+func TestHalfANameIsEnoughTheSecondTime(t *testing.T) {
+	c, sent := evalCooking("no wine", "We don't have any white wine, what now?"), [][]modelhub.Message{}
+	a := `{"answer":"Use the broth you already have.","apply":[],"changes":[],"steps":[]}`
+	turn, err := c.reply(context.Background(), plan.Defaults(), 2, says(&sent, a, a))
+	if err != nil || turn.Offer == nil || len(sent) != 2 || swapList(turn.Offer.Swaps) != "broth instead of white wine; lemon juice added" {
+		t.Errorf("%+v %v %d", turn, err, len(sent))
+	}
+}

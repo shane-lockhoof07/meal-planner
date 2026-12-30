@@ -349,7 +349,11 @@ func (c *cooking) reply(ctx context.Context, st plan.Settings, step int, chat ch
 		if allergy != "" && (len(has) == 0 || !slices.ContainsFunc(has, func(f string) bool { return mentions(r.Answer, f, nil) })) {
 			turn.Text = allergy
 		}
-		ours := picked(list, r)
+		// Nor does it get to call a food free of something without a label read.
+		if callsFree.MatchString(turn.Text) && !strings.Contains(strings.ToLower(turn.Text), "label") {
+			turn.Text += " For an allergy, go by the label."
+		}
+		ours := picked(list, r, nudged)
 		if len(ours) > 0 {
 			c.apply(ours, &r)
 		}

@@ -72,7 +72,7 @@ func swapsFor(gone string, good string) func(CookTurn) string {
 			}
 		}
 		if len(t.Offer.Swaps) > 3 || slices.ContainsFunc(t.Offer.Result.Lines, func(l VersionLine) bool {
-			return strings.Contains(" "+plan.FoodWords(l.Food)+" ", " "+plan.FoodWords(gone)+" ")
+			return l.From >= 0 && strings.Contains(" "+plan.FoodWords(l.Food)+" ", " "+plan.FoodWords(gone)+" ") // garlic powder may be new
 		}) {
 			return "a muddle: " + swapList(t.Offer.Swaps)
 		}

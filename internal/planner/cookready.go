@@ -303,8 +303,9 @@ func offered(list []ready) string {
 }
 
 // picked are the ready-made changes an answer is about: the ones it names by
-// letter, or else the one it speaks of.
-func picked(list []ready, r cookReply) []ready {
+// letter, or else the one it speaks of. again: it was asked for a letter, so
+// the food that takes the place is enough, without what goes with it.
+func picked(list []ready, r cookReply, again bool) []ready {
 	var out []ready
 	take := func(x ready) {
 		if !slices.ContainsFunc(out, func(o ready) bool { return o.line == x.line }) {
@@ -326,8 +327,8 @@ func picked(list []ready, r cookReply) []ready {
 		says := x.action == "amount" || leavesOut.MatchString(r.Answer)
 		if x.action == "replace" {
 			says = true
-			for _, p := range x.parts {
-				says = says && (p.food == "water" || strings.Contains(text, " "+plan.FoodWords(preparedAs.ReplaceAllString(p.food, ""))+" "))
+			for i, p := range x.parts {
+				says = says && (again && i > 0 && x.parts[0].food != "water") || says && (p.food == "water" || strings.Contains(text, " "+plan.FoodWords(preparedAs.ReplaceAllString(p.food, ""))+" "))
 			}
 		}
 		if says && !(x.action != "replace" && len(out) > 0) {
@@ -486,6 +487,8 @@ var rescues = []struct {
 	{regexp.MustCompile(`(?i)\b(?:curdled|split|separated|lumpy|lumps)\b`), "Split or lumpy: take it off the heat and whisk in a splash of cold cream or water, or blend it and pour it through a sieve."},
 	{regexp.MustCompile(`(?i)\bbland\b|no (?:taste|flavou?r)|\btasteless\b|doesn'?t taste`), "Bland: salt first, then something sour such as lemon juice or vinegar; soy sauce or parmesan deepens it."},
 }
+
+var callsFree = regexp.MustCompile(`(?i)\b(?:(?:gluten|wheat|nut|peanut|dairy|milk|lactose|egg|soy|sesame|fish|shellfish|allergen)s?[- ]free|(?:without|no|free of|doesn'?t (?:have|contain)|does not (?:have|contain)) (?:the |any |added )?(?:gluten|wheat|nuts?|peanuts?|dairy|lactose|soy|sesame|allergens?)|allergy[- ](?:safe|friendly)|safe (?:for|if)[^.]*allerg\w*)\b`)
 
 var asksAllergy = regexp.MustCompile(`(?i)\b(?:allerg\w*|intoleran\w*|celiac|coeliac|\w+[- ]free|contains?|vegan|vegetarian)\b`)
 
