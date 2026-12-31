@@ -34,7 +34,8 @@ promise: what you plan or ask for comes first, and it takes recipes that have a 
   stays short. How much that matters is a setting; the page says how many different things
   the week takes. It never makes a meal come back more often.
 - The rules choose: not eaten lately, weekly targets ("fish>=2 dinners, red_meat<=1"),
-  what to prefer and avoid, time on weeknights, shared staples. All are soft. What a recipe
+  what to prefer and avoid, time on weeknights, shared staples. All are soft, except for
+  foods you keep out (below). What a recipe
   contains is guessed from its ingredients' names, so treat the targets as a guide, **not as
   allergy or medical advice**.
 - With a model ([model-hub](https://github.com/shane-lockhoof07/model-hub)), it reads the
@@ -42,6 +43,25 @@ promise: what you plan or ask for comes first, and it takes recipes that have a 
   If it isn't there by 05:00, the rules do it alone.
 - What you put in the plan, or changed in it, stays. Only the planner's own untouched
   entries are replaced by a new draft.
+
+**Foods to keep out.** The settings have three lists. Each takes foods and groups, such as
+"milk", "gluten", "fish", "tree nut" or "pork":
+
+- *Allergies*: never planned, suggested or swapped in, also when a food only often has it
+  (chocolate and milk). Recipes that have it all the same carry a warning, and so does the grocery
+  list. A recipe is left out as well when it uses another recipe that can't be read, or has no
+  ingredients.
+- *Don't use*: never planned, suggested or swapped in, without a word about allergies.
+- *Prefer to avoid*: still allowed. Other meals, new recipes and swaps come first, and the page to
+  cook from says what is easy to swap.
+
+A group covers its foods and what is made with them: fish has cod and fish sauce, milk has butter
+and cheddar, but not coconut milk. The settings show what each word is taken for; one that isn't a
+group counts wherever it is in an ingredient's name. You can still plan any recipe yourself, and
+what is planned already stays, with a warning. The groups are in [foods.go](internal/plan/foods.go).
+
+All of this goes by the names of ingredients, so it can miss something. **It never says that a
+recipe is safe for an allergy: read the labels.**
 
 **What you thought of it.** A dashboard can ask how a meal was ([Home
 Assistant](docs/home-assistant.md)), and the next draft goes by the last answer:
@@ -67,7 +87,7 @@ notification about the groceries says by when to shop.
 
 **Changing a week by asking.** With a model, the week's page has a box for requests such as
 "something quick on Tuesday, we're out of rice". The model searches your recipes and tries
-changes; one that breaks a rule (the day's minutes, a repeat, something to avoid, a weekly
+changes; one that breaks a rule (the day's minutes, a repeat, something to avoid or keep out, a weekly
 target the week now meets) is refused, and it looks for another. You see what it proposes
 and accept it, turn it down or ask for something else: nothing changes in Mealie before you
 accept. Meals that trade places keep the amounts and notes you set on them. To plan something against the
@@ -94,7 +114,7 @@ ingredients that agree, not more to buy), but whether it tastes good is for you 
 page shows it next to the recipe. Only when you accept is it saved in Mealie, as a recipe of
 its own, and put in the plan; your recipe is never changed. The two count as the same dish, so
 they don't follow each other. Update the groceries afterwards if they are listed already. The
-settings turn the weekly offers off, and name foods to keep out of versions.
+settings turn the weekly offers off.
 
 ## The page
 
@@ -130,7 +150,10 @@ or a timer runs. Ten minutes after the last sign of life model-hub loads its usu
 `/api/stand-in`; its other bulk work waits meanwhile. The planner helps it: safe temperatures, sums and ways to save a dish are looked up and given with the
 question, and for common swaps the change is worked out for tonight's amounts beforehand: the model
 only picks one, and the planner writes it into the ingredients and the steps. Which ingredients have an
-allergen by their name is looked up too; labels still decide. Whether a
+allergen by their name is looked up too, also in recipes that the recipe uses. Asked about an allergy
+("my son can't have dairy", "is there milk in this?"), it starts with that, whatever the model
+says, and what somebody can't eat stays out of its swaps for the rest of the conversation. For a food
+it doesn't know it says so; labels still decide. Whether a
 model is good enough, you can measure: `meal-planner cook-eval qwen3.5:4b gemma4:26b` asks each the
 same questions about made-up recipes and shows how many it got right, and how fast.
 

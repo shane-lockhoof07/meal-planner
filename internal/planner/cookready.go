@@ -184,6 +184,7 @@ func (c *cooking) ready(st plan.Settings, q string, not string) []ready {
 		return nil
 	}
 	var out []ready
+	keep := c.rules(st, q)
 	add := func(r ready) {
 		if len(out) < 8 {
 			r.letter = string(rune('A' + len(out)))
@@ -209,6 +210,7 @@ func (c *cooking) ready(st plan.Settings, q string, not string) []ready {
 		if leaves.MatchString(q) {
 			add(ready{action: "leave_out", line: i, text: "leave out the " + l.Food})
 		}
+		var later []ready // with something they'd rather avoid
 		for _, spec := range readySwaps[readyFor(l.Food)] {
 			parts, tip, ok := mix(spec, have, l.Unit)
 			var foods, say []string
@@ -216,14 +218,22 @@ func (c *cooking) ready(st plan.Settings, q string, not string) []ready {
 				foods = append(foods, p.food)
 				say = append(say, cookLine(VersionLine{From: -1, Quantity: p.quantity, Unit: p.unit, Food: p.food}, nil, 1))
 			}
-			if !ok || keptOut(st, foods) || strings.Contains(not, " "+plan.FoodWords(parts[0].food)+" ") {
+			if !ok || keep.BlocksAny(foods) || strings.Contains(not, " "+plan.FoodWords(parts[0].food)+" ") {
 				continue
 			}
 			text := strings.Join(say, " and ") + " instead of " + c.text(l)
 			if tip != "" {
 				text += ". " + strings.TrimSuffix(tip, ".")
 			}
-			add(ready{action: "replace", line: i, parts: parts, tip: tip, text: text})
+			x := ready{action: "replace", line: i, parts: parts, tip: tip, text: text}
+			if slices.ContainsFunc(foods, func(f string) bool { return keep.Rathers(f, "") }) {
+				later = append(later, x)
+				continue
+			}
+			add(x)
+		}
+		for _, x := range later {
+			add(x)
 		}
 	}
 	return out
@@ -489,74 +499,3 @@ var rescues = []struct {
 }
 
 var callsFree = regexp.MustCompile(`(?i)\b(?:(?:gluten|wheat|nut|peanut|dairy|milk|lactose|egg|soy|sesame|fish|shellfish|allergen)s?[- ]free|(?:without|no|free of|doesn'?t (?:have|contain)|does not (?:have|contain)) (?:the |any |added )?(?:gluten|wheat|nuts?|peanuts?|dairy|lactose|soy|sesame|allergens?)|allergy[- ](?:safe|friendly)|safe (?:for|if)[^.]*allerg\w*)\b`)
-
-var asksAllergy = regexp.MustCompile(`(?i)\b(?:allerg\w*|intoleran\w*|celiac|coeliac|\w+[- ]free|contains?|vegan|vegetarian)\b`)
-
-// allergens: what somebody asks about, and the foods that have it by their name.
-var allergens = []struct {
-	name  string
-	when  *regexp.Regexp
-	foods string
-}{
-	{"wheat or gluten", regexp.MustCompile(`(?i)\b(?:wheat|gluten|celiac|coeliac)\b`), "flour noodle pasta spaghetti penne macaroni lasagna orzo couscous bulgur farro barley rye seitan bread breadcrumb panko tortilla cracker beer pita bun roll soy sauce|teriyaki|worcestershire"},
-	{"milk", regexp.MustCompile(`(?i)\b(?:dairy|milk|lactose|vegan)\b`), "milk buttermilk butter cream yogurt cheese parmesan pecorino feta mozzarella cheddar ricotta halloumi ghee whey"},
-	{"egg", regexp.MustCompile(`(?i)\b(?:eggs?|vegan)\b`), "egg mayonnaise mayo meringue"},
-	{"peanuts", regexp.MustCompile(`(?i)\b(?:peanuts?|nuts?)\b`), "peanut satay"},
-	{"tree nuts", regexp.MustCompile(`(?i)\b(?:nuts?|almonds?|cashews?|walnuts?|pecans?|hazelnuts?|pistachios?)\b`), "nut almond cashew walnut pecan hazelnut pistachio macadamia pesto"},
-	{"soy", regexp.MustCompile(`(?i)\bsoya?\b`), "soy tofu tempeh edamame miso tamari teriyaki"},
-	{"sesame", regexp.MustCompile(`(?i)\bsesame\b`), "sesame tahini hummus"},
-	{"shellfish", regexp.MustCompile(`(?i)\b(?:shellfish|shrimp|crab)\b`), "shrimp prawn crab lobster scallop clam mussel oyster"},
-	{"fish", regexp.MustCompile(`(?i)\b(?:fish|vegan|vegetarian)\b`), "fish salmon cod trout tuna tilapia halibut anchovy worcestershire"},
-	{"meat", regexp.MustCompile(`(?i)\b(?:vegan|vegetarian)\b`), "chicken beef pork turkey lamb bacon ham sausage prosciutto gelatin"},
-}
-
-// Foods whose name has another in it.
-var notThat = regexp.MustCompile(`(?i)\b(?:(?:coconut|oat|almond|soy|cashew|rice)\s+(?:milk|cream|yogurt|flour|noodles?)|(?:peanut|almond|cashew|seed|cocoa|apple|nut)\s+butter|butter\s*(?:nut|bean)s?(?:\s+squash)?|cream of tartar|corn tortillas?|eggplants?|nutmeg|butternut)\b`)
-
-// allergy answers by the names of what is in it. have: the foods that have it.
-func (c *cooking) allergy(q string) (say string, have []string) {
-	if !asksAllergy.MatchString(q) {
-		return "", nil
-	}
-	var said []string
-	for _, a := range allergens {
-		if !a.when.MatchString(q) {
-			continue
-		}
-		var in []string
-		for _, l := range c.now().Lines {
-			food := l.Food
-			if a.name == "wheat or gluten" || a.name == "milk" || a.name == "egg" {
-				food = notThat.ReplaceAllString(food, " ")
-			}
-			text := " " + plan.FoodWords(food) + " "
-			if slices.ContainsFunc(strings.Split(strings.ReplaceAll(a.foods, "soy sauce", "soy_sauce"), " "), func(group string) bool {
-				return slices.ContainsFunc(strings.Split(group, "|"), func(w string) bool {
-					return strings.Contains(text, " "+plan.FoodWords(strings.ReplaceAll(w, "_", " "))+" ")
-				})
-			}) {
-				in = append(in, l.Food)
-			}
-		}
-		if len(in) > 0 {
-			said = append(said, fmt.Sprintf("%s usually has %s.", plain(capital(strings.Join(in, ", "))), a.name))
-			have = append(have, in...)
-		} else {
-			said = append(said, fmt.Sprintf("Nothing here has %s by its name.", a.name))
-		}
-	}
-	if len(said) == 0 {
-		return "", nil
-	}
-	if len(have) > 0 { // what isn't in it doesn't matter then
-		said = slices.DeleteFunc(said, func(s string) bool { return strings.HasPrefix(s, "Nothing here") })
-	}
-	return strings.Join(said, " ") + " Other things can have it too, so read the labels.", have
-}
-
-func capital(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}

@@ -113,6 +113,8 @@ service_data: {date: '2026-01-04'}, return_response: true})`: `response.content`
   time only), `from` (the dinner that leftovers are of), `picture`, `picture_large` and `cook`.
 - A recipe has its `ingredients`, `steps` and `notes`. With the `date` and `meal` (`lunch` or
   `dinner`) of a planned meal, the amounts and swaps are that meal's.
+- `warnings`, on a meal and on a recipe, are sentences to show about foods that are on the lists of
+  allergies and of what isn't used. Without them a recipe isn't safe for an allergy: they go by names.
 - `picture` and `cook` are paths. Put `http://HOST:PORT` before a picture's: it carries a proof,
   so it shows without signing in. Put the address where you sign in before `cook`'s: it opens the
   meal step by step.

@@ -105,15 +105,44 @@ func (s *Store) SaveSuggestion(ctx context.Context, x Suggestion) error {
 // LoadSettings reads the saved settings into v, which keeps its defaults for
 // whatever isn't saved.
 func (s *Store) LoadSettings(ctx context.Context, v any) error {
+	_, err := s.SettingsRev(ctx, v)
+	return err
+}
+
+// neverSaved is the revision of settings that nobody has saved yet.
+const neverSaved = "none"
+
+// SettingsRev is LoadSettings, and which revision they are. That goes by what
+// is stored, so it also changes when an older version of the planner saves.
+func (s *Store) SettingsRev(ctx context.Context, v any) (rev string, err error) {
 	var raw []byte
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings`).Scan(&raw)
+	err = s.db.QueryRowContext(ctx, `SELECT value, md5(value::text) FROM settings`).Scan(&raw, &rev)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return neverSaved, nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	return json.Unmarshal(raw, v)
+	return rev, json.Unmarshal(raw, v)
+}
+
+// ReplaceSettings saves settings that were made from a revision. False: they
+// have been saved since, and nothing is changed.
+func (s *Store) ReplaceSettings(ctx context.Context, v any, rev string) (bool, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return false, err
+	}
+	q, args := `UPDATE settings SET value = $1 WHERE md5(value::text) = $2`, []any{string(raw), rev}
+	if rev == neverSaved {
+		q, args = `INSERT INTO settings (value) VALUES ($1) ON CONFLICT (id) DO NOTHING`, args[:1]
+	}
+	res, err := s.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (s *Store) SaveSettings(ctx context.Context, v any) error {

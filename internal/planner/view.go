@@ -29,8 +29,10 @@ type Meal struct {
 	New       bool       `json:"new,omitempty"`
 	Changed   bool       `json:"-"` // a person planned or changed it
 	OverLimit bool       `json:"-"`
-	Versions  []Offered  `json:"-"` // waiting for an answer
-	Ahead     []PrepTask `json:"-"` // what to start before the cooking
+	Warn      []string   `json:"warnings,omitempty"` // it has something that is kept out
+	Rather    []string   `json:"-"`                  // what it has that they'd rather avoid
+	Versions  []Offered  `json:"-"`                  // waiting for an answer
+	Ahead     []PrepTask `json:"-"`                  // what to start before the cooking
 }
 
 // Offered is a version of a meal's recipe to look at.
@@ -121,6 +123,7 @@ func (p *Planner) view(ctx context.Context, w *week) (WeekView, error) {
 		switch r := now[i]; {
 		case r != nil:
 			m.Kind, m.Name, m.RecipeID, m.Slug, m.Minutes, m.New = "recipe", r.Name, r.ID, r.Slug, r.Minutes, r.Suggested
+			m.Warn, m.Rather = r.Kept.Warnings(), r.Kept.Rather()
 			meals[i] = planMeal{r.ID, e.RecipeScale}
 			m.Versions = offered[r.ID]
 			for _, t := range tasks {
@@ -160,7 +163,7 @@ func (p *Planner) view(ctx context.Context, w *week) (WeekView, error) {
 			m := &Meal{Kind: "note", Name: firstNonEmpty(e.Title, e.Text)}
 			if e.RecipeID != "" {
 				if r, err := p.freshRecipe(ctx, w.household, e.RecipeID); err == nil {
-					m = &Meal{Kind: "recipe", Name: r.Name, RecipeID: r.ID, Slug: r.Slug}
+					m = &Meal{Kind: "recipe", Name: r.Name, RecipeID: r.ID, Slug: r.Slug, Warn: p.kept(ctx, w.token, w.settings, r).Warnings()}
 				}
 			}
 			v.Days[d].Lunch = m
@@ -207,6 +210,8 @@ type Choice struct {
 	InWeek   bool
 	Disliked bool
 	Ahead    string // "Sat 4:10 PM", when it has to be started ahead
+	KeptOut  string // why the planner wouldn't plan it
+	Rather   []string
 }
 
 // Choices ranks every main course for one slot, the best first, and says what
@@ -252,7 +257,8 @@ func (p *Planner) Choices(ctx context.Context, start, slot string) ([]Choice, *p
 		if at := x.PrepStarts(w.settings, plan.Slots[i]); len(at) > 0 {
 			ahead = plan.LocalTime(w.day, at[0], time.Local).Format("Mon 3:04 PM")
 		}
-		out = append(out, Choice{Ahead: ahead, ID: x.ID, Name: x.Name, Minutes: x.Minutes, About: strings.Join(about, ", "), New: x.Suggested, DaysAgo: x.DaysAgo, InWeek: inWeek[x.ID], Disliked: x.Taste.Disliked})
+		out = append(out, Choice{Ahead: ahead, ID: x.ID, Name: x.Name, Minutes: x.Minutes, About: strings.Join(about, ", "), New: x.Suggested, DaysAgo: x.DaysAgo, InWeek: inWeek[x.ID], Disliked: x.Taste.Disliked,
+			KeptOut: x.Kept.Out(), Rather: x.Kept.Rather()})
 	}
 	return out, now[i], nil
 }

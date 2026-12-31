@@ -117,6 +117,7 @@ func (p *Planner) library(ctx context.Context, token string, st plan.Settings, a
 		d.Suggested = state[r.ID] == "offered"
 		out = append(out, d)
 	}
+	p.keepOut(st, out)
 	return out, nil
 }
 
@@ -471,13 +472,15 @@ func (p *Planner) planned(ctx context.Context, w *week) ([]*plan.Recipe, error) 
 		d := describe(full, w.settings.Never())
 		w.ahead.better(&d, full.UpdatedAt)
 		d.Of, d.Taste = w.copies[d.ID], w.taste[d.ID]
+		d.Kept = p.kept(ctx, w.token, w.settings, full)
 		out[i] = &d
 	}
 	return out, nil
 }
 
 // problem is the week as the solver wants it. What people put there or
-// changed stays, and so does what was asked for.
+// changed stays, and so does what was asked for, unless that has something that
+// is kept out by now.
 func (p *Planner) problem(ctx context.Context, start string) (*week, plan.Problem, error) {
 	var prob plan.Problem
 	w, err := p.readWeek(ctx, start)
@@ -493,7 +496,7 @@ func (p *Planner) problem(ctx context.Context, start string) (*week, plan.Proble
 		if _, taken := w.entries[i]; !taken {
 			continue
 		}
-		if _, mine := w.mine(s.Key); !mine || w.made[s.Key].Requested {
+		if _, mine := w.mine(s.Key); !mine || w.made[s.Key].Requested && (now[i] == nil || now[i].Kept.Out() == "") {
 			prob.Fixed[i] = now[i]
 		}
 	}
@@ -604,6 +607,12 @@ func (a *answer) follow(old []plan.Recipe, now map[string]int) {
 // returns the slot each request got, -1 for none.
 func settle(prob *plan.Problem, wishes []plan.Wish) []int {
 	got := make([]int, len(wishes))
+	for n := range wishes {
+		// The recipe or the settings may have changed while the model thought.
+		if w := &wishes[n]; !w.Skip && w.Recipe >= 0 && prob.Recipes[w.Recipe].Kept.Out() != "" {
+			w.Reason, w.Kept, w.Recipe = plan.NotPlanned(prob.Recipes[w.Recipe]), true, -1
+		}
+	}
 	free := func(i int) bool {
 		_, fixed := prob.Fixed[i]
 		_, locked := prob.Locked[i]
@@ -888,10 +897,17 @@ func plain(h string) string {
 
 // Settings are the saved ones over this install's defaults.
 func (p *Planner) Settings(ctx context.Context) (plan.Settings, error) {
+	s, _, err := p.SettingsRev(ctx)
+	return s, err
+}
+
+// SettingsRev is Settings, and which revision they are; see
+// store.ReplaceSettings.
+func (p *Planner) SettingsRev(ctx context.Context) (plan.Settings, string, error) {
 	s := p.Defaults
 	if s.Servings == 0 {
 		s = plan.Defaults()
 	}
-	err := p.Store.LoadSettings(ctx, &s)
-	return s, err
+	rev, err := p.Store.SettingsRev(ctx, &s)
+	return s, rev, err
 }

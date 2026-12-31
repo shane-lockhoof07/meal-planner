@@ -135,8 +135,8 @@ func readReply(r modelReply, prob plan.Problem, short []int, reqs []vikunja.Task
 				continue // the simple reading stands
 			}
 		case "cannot":
-			if out.wishes[x.Number-1].Recipe >= 0 || out.wishes[x.Number-1].Skip {
-				continue // it was there after all
+			if w := out.wishes[x.Number-1]; w.Recipe >= 0 || w.Skip || w.Kept {
+				continue // it was there after all, or it's known why not
 			}
 		default:
 			continue
@@ -201,6 +201,9 @@ func chatBody(prob plan.Problem, short []int, reqs []vikunja.Task) map[string]an
 		if l[1] = oneLine(l[1], 600); l[1] != "" {
 			fmt.Fprintf(&b, "\n%s: %s", l[0], l[1])
 		}
+	}
+	if x := st.FoodRules().ForModel(); x != "" {
+		b.WriteString("\n" + x)
 	}
 	b.WriteString("\n\nRecipes:\n")
 	for n, i := range short {
@@ -280,6 +283,9 @@ func traits(r plan.Recipe) string {
 		if r.Features[f] {
 			t = append(t, f)
 		}
+	}
+	if x := r.Kept.Rather(); len(x) > 0 {
+		t = append(t, "has what they'd rather avoid: "+strings.Join(x, " + "))
 	}
 	if len(r.Labels) > 0 {
 		t = append(t, "tags: "+oneLine(strings.Join(r.Labels, " "), 60))

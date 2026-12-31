@@ -11,6 +11,7 @@ type Wish struct {
 	Slot   int // -1 = any
 	Recipe int // index in the recipes; -1 = none fits
 	Reason string
+	Kept   bool // the reason is something that is kept out
 }
 
 var (
@@ -78,7 +79,7 @@ func Understand(text string, recipes []Recipe) Wish {
 		w.Reason = "No recipe or day in it that I recognise."
 		return w
 	}
-	best := 0.0
+	best, kept := 0.0, ""
 	for i, r := range recipes {
 		name := bag(r.Name)
 		foods := bag(strings.Join(r.Foods, " "))
@@ -96,14 +97,27 @@ func Understand(text string, recipes []Recipe) Wish {
 		if score /= float64(len(want)); r.Taste.Disliked {
 			score -= 0.9 // only when nothing else answers it as well
 		}
+		if why := r.Kept.Out(); why != "" {
+			if all && kept == "" {
+				kept = NotPlanned(r)
+			}
+			continue
+		}
 		if all && score > best {
 			best, w.Recipe = score, i
 		}
 	}
 	if w.Recipe < 0 {
-		w.Reason = "No recipe in Mealie matches this yet."
+		if w.Reason = "No recipe in Mealie matches this yet."; kept != "" {
+			w.Reason, w.Kept = kept, true
+		}
 	}
 	return w
+}
+
+// NotPlanned says why a recipe that was asked for isn't planned.
+func NotPlanned(r Recipe) string {
+	return r.Name + " isn't planned: " + r.Kept.Out() + "."
 }
 
 func bag(s string) map[string]bool {

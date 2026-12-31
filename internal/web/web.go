@@ -396,7 +396,7 @@ func (h *Handler) future(d time.Time) bool { return d.Format(dateOnly) > h.Now()
 var notices = map[string]string{
 	"swapped": "Changed. If the groceries are listed already, update them below.", "asked": "Added to the requests.",
 	"version": "Saved as a recipe of its own, and planned. If the groceries are listed already, update them below.", "declined": "Left as it was.",
-	"saved": "Saved. It counts from the next plan on.", "password": "Password changed.",
+	"saved": "Saved. It counts from the next plan on. Meals that are planned already stay; the week shows which of them have something you keep out.", "password": "Password changed.",
 	"calendar": "Connected. What to start ahead is in the calendar within ten minutes.", "disconnected": "Disconnected. The events stay.",
 	"calendar-test": "There is a test event in the calendar, about three minutes from now.",
 	"prep":          "Saved. The reminders and the calendar follow within ten minutes.",
@@ -559,6 +559,9 @@ func (h *Handler) choices(w http.ResponseWriter, r *http.Request, s *session) {
 		return
 	}
 	n := min(bestShown, len(all))
+	for n > 0 && all[n-1].KeptOut != "" {
+		n-- // those come last, and never fit best
+	}
 	p.Best, p.Rest = all[:n], all[n:]
 	if now != nil {
 		p.PrepOf, p.PrepName = now.ID, now.Name
@@ -611,21 +614,46 @@ func (h *Handler) request(w http.ResponseWriter, r *http.Request, s *session) {
 
 // ---- settings
 
-func (h *Handler) settings(w http.ResponseWriter, r *http.Request, s *session) {
-	st, err := h.Planner.Settings(r.Context())
+// settingsPage has the settings as they're saved. When those can't be read,
+// there is no form: the defaults in one would look like the settings, and
+// saving it would wipe the allergies.
+func (h *Handler) settingsPage(r *http.Request, s *session) (page, error) {
 	p := h.page(s, "Settings")
-	p.Notice, p.Settings = notices[r.URL.Query().Get("m")], st
+	st, rev, err := h.Planner.SettingsRev(r.Context())
 	if err != nil {
 		h.Log.Error("reading settings", "err", err)
-		p.Error = "The settings can't be read right now."
+		return p, err
+	}
+	p.show(st, rev)
+	return p, nil
+}
+
+const noSettings = "The settings can't be read right now, so they can't be changed either. Nothing is lost: try again in a moment."
+
+// foodMeans says what a word in the lists of foods is taken for.
+type foodMeans struct{ Word, How, Means string }
+
+func (p *page) show(st plan.Settings, rev string) {
+	p.Settings, p.Rev = &st, rev
+	for _, x := range st.FoodRules().List {
+		p.Foods = append(p.Foods, foodMeans{x.Word, x.How(), x.Means()})
+	}
+}
+
+func (h *Handler) settings(w http.ResponseWriter, r *http.Request, s *session) {
+	status := http.StatusOK
+	p, err := h.settingsPage(r, s)
+	p.Notice = notices[r.URL.Query().Get("m")]
+	if err != nil {
+		status, p.Notice, p.Error = http.StatusServiceUnavailable, "", noSettings
 	}
 	if p.Calendar, err = h.Planner.CalendarStatus(r.Context()); err != nil {
 		h.Log.Error("reading the calendar's status", "err", err)
 	}
-	if x := calendarProblems[r.URL.Query().Get("e")]; x != "" {
+	if x := calendarProblems[r.URL.Query().Get("e")]; x != "" && p.Error == "" {
 		p.Error = x
 	}
-	h.render(w, http.StatusOK, "settings", p)
+	h.render(w, status, "settings", p)
 }
 
 func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *session) {
@@ -642,19 +670,32 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *sessio
 		Targets: strings.TrimSpace(f.Get("targets")), Prefer: strings.TrimSpace(f.Get("prefer")), Avoid: strings.TrimSpace(f.Get("avoid")),
 		Note: strings.TrimSpace(f.Get("note")), MaxSuggestions: num("max_suggestions"), Feeds: strings.Join(strings.Fields(f.Get("feeds")), "\n"),
 		NeverBuy: strings.TrimSpace(f.Get("never_buy")), FewerItems: num("fewer_items"),
-		Versions: f.Get("versions") != "", KeepOut: strings.TrimSpace(f.Get("keep_out")),
+		Versions: f.Get("versions") != "", Allergies: strings.TrimSpace(f.Get("allergies")), KeepOut: strings.TrimSpace(f.Get("keep_out")), PreferNot: strings.TrimSpace(f.Get("prefer_not")),
 		LunchAt: strings.TrimSpace(f.Get("lunch_at")), DinnerAt: strings.TrimSpace(f.Get("dinner_at")), ShopBy: strings.TrimSpace(f.Get("shop_by"))}
 	if bad == nil {
 		bad = st.Check()
 	}
 	p := h.page(s, "Settings")
-	p.Settings = st
+	p.show(st, f.Get("rev"))
 	if bad != nil {
 		p.Error = "Not saved: " + bad.Error() + "."
 		h.render(w, http.StatusBadRequest, "settings", p)
 		return
 	}
-	if err := h.Store.SaveSettings(r.Context(), st); err != nil {
+	ok, err := h.Store.ReplaceSettings(r.Context(), st, f.Get("rev"))
+	if err == nil && !ok {
+		// Not with what they typed: saving that once more would undo what
+		// somebody else did, an allergy they added for one.
+		status := http.StatusConflict
+		if p, err = h.settingsPage(r, s); err != nil {
+			status, p.Error = http.StatusServiceUnavailable, "Not saved. "+noSettings
+		} else {
+			p.Error = "Not saved: the settings were changed since you opened this page. Below is how they are now. Make your change again."
+		}
+		h.render(w, status, "settings", p)
+		return
+	}
+	if err != nil {
 		h.Log.Error("saving settings", "err", err)
 		p.Error = "The settings couldn't be saved right now."
 		h.render(w, http.StatusServiceUnavailable, "settings", p)
@@ -665,9 +706,10 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request, s *sessio
 
 func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
 	fail := func(status int, msg string) {
-		p := h.page(s, "Settings")
-		p.Settings, _ = h.Planner.Settings(r.Context())
-		p.Error = msg
+		p, err := h.settingsPage(r, s)
+		if p.Error = msg; err != nil {
+			p.Error += " " + noSettings
+		}
 		h.render(w, status, "settings", p)
 	}
 	if !h.PerPerson.Allow(s.Person.ID) {

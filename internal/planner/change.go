@@ -327,7 +327,11 @@ func (d *desk) describe() string {
 			fmt.Fprintf(&b, "; %s: %s", l[0], l[1])
 		}
 	}
-	return b.String() + "."
+	b.WriteString(".")
+	if x := st.FoodRules().ForModel(); x != "" {
+		b.WriteString("\n" + x)
+	}
+	return b.String()
 }
 
 type callArgs map[string]any
@@ -543,7 +547,7 @@ next:
 			continue
 		}
 		for _, f := range a.list("with") {
-			if !r.HasFood(f) {
+			if !r.IsOf(f) {
 				continue next
 			}
 		}

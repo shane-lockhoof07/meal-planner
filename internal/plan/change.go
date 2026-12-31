@@ -2,7 +2,6 @@ package plan
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -66,6 +65,9 @@ func Breaks(st Settings, before, after []*Recipe) []string {
 				out = append(out, fmt.Sprintf("%s has %s, which the household avoids", r.Name, strings.ReplaceAll(f, "_", " ")))
 			}
 		}
+		if why := r.Kept.Out(); why != "" && !planned(before, r.Dish()) {
+			out = append(out, fmt.Sprintf("%s can't be planned: %s", r.Name, why))
+		}
 		if len(uses[r.Dish()]) > max(1, used[r.Dish()]) && !said[r.Dish()] {
 			said[r.Dish()] = true
 			out = append(out, fmt.Sprintf("%s would be on %s", r.Name, strings.Join(uses[r.Dish()], " and ")))
@@ -101,87 +103,36 @@ func off(t Target, n int) int {
 	return 0
 }
 
-var (
-	dairy = words(`milk|butter|cream|cheese|yogurt|yoghurt|mozzarella|parmesan|feta|cheddar|ricotta|ghee|half-and-half|creme fraiche|mascarpone|halloumi|paneer|queso`)
-	// These have the word in them and no dairy.
-	notDairy = words(`coconut milk|coconut cream|coconut yogurt|coconut yoghurt|seed butter|almond milk|oat milk|soy milk|peanut butter|almond butter|cashew butter|butternut squash|butter lettuce|butter bean|cream of tartar`)
-	// Meat and fish that no weekly target counts.
-	otherMeat = words(`gelatin|lard|suet|tallow|worcestershire|meat|meatball|rabbit|goose|liver`)
-	otherFish = words(`oyster|octopus|calamari|crawfish|crayfish|monkfish|flounder|caviar`)
-	// These have the word in them and no meat or fish.
-	notMeat  = words(`goat(?:'?s|’s)? (?:cheese|milk|yogurt|yoghurt|butter)|oyster mushroom|oyster cracker|coconut meat`)
-	nuts     = words(`nut|peanut|walnut|hazelnut|almond|pecan|cashew|pistachio|macadamia`)
-	oyster   = words(`oyster`)
-	wheat    = words(`wheat|flour|bread|breadcrumb|panko|pasta|spaghetti|penne|linguine|fettuccine|macaroni|rigatoni|orzo|couscous|noodle|flour tortilla|bun|pita|naan|bulgur|farro|barley|seitan|gnocchi|cracker|soy sauce`)
-	soyFoods = words(`soy|soy sauce|tamari|tofu|tempeh|edamame|miso`)
-	sesame   = words(`sesame|tahini|hummus|halva`)
-	berries  = words(`berry|berries|strawberry|strawberries|blueberry|blueberries|raspberry|raspberries|blackberry|blackberries|cranberry|cranberries`)
-)
-
 // MeatFree: nothing in it is, or is made from, meat or fish. Unlike the
 // features, this counts broth and fish sauce.
-func (r Recipe) MeatFree() bool {
-	for _, f := range r.Foods {
-		if strings.Contains(f, "vegetable") || strings.Contains(f, "vegan") || strings.Contains(f, "vegetarian") {
-			continue
-		}
-		f = notMeat.ReplaceAllString(f, "")
-		for _, re := range []interface{ MatchString(string) bool }{oily, fish, shellfish, poultry, beef, pork, lamb, processed, otherMeat, otherFish} {
-			if re.MatchString(f) {
-				return false
-			}
-		}
-	}
-	return true
-}
+func (r Recipe) MeatFree() bool { return !r.HasFood("meat") }
 
-// HasFood: does the recipe have this food in it? A few words name a group:
-// meat, fish, dairy, pasta, nuts, berries. It reads ingredient names, so it
-// can miss one: a help in choosing, not advice for an allergy.
+// HasFood: does the recipe have this food in it, or something made with it? A
+// word can name a group (foods.go): meat, fish, dairy, pasta, nuts, berries. It
+// reads ingredient names, so it can miss one: a help in choosing, not advice
+// for an allergy.
 func (r Recipe) HasFood(food string) bool {
-	food = foodWords(food)
-	if food == "" {
+	x := readFoodRule(food, DontUse)
+	if x.plain == "" {
 		return false
 	}
-	anyOf := func(re *regexp.Regexp) bool { return slices.ContainsFunc(r.Foods, re.MatchString) }
-	switch food {
-	case "meat":
-		return !r.MeatFree()
-	case "fish", "seafood":
-		return r.Features["fish"] || slices.ContainsFunc(r.Foods, func(f string) bool {
-			return !derived.MatchString(f) && otherFish.MatchString(notMeat.ReplaceAllString(f, ""))
-		})
-	case "nut":
-		return anyOf(nuts)
-	case "sesame":
-		return anyOf(sesame)
-	case "berry":
-		return anyOf(berries)
-	case "shellfish":
-		return anyOf(shellfish) || anyOf(oyster)
-	case "wheat":
-		return anyOf(wheat)
-	case "soy":
-		return anyOf(soyFoods)
-	case "dairy":
-		for _, f := range r.Foods {
-			if dairy.MatchString(notDairy.ReplaceAllString(f, "")) {
-				return true
-			}
-		}
-		return false
-	case "pasta", "noodle":
-		if r.Grain == "pasta" || r.Grain == "noodles" {
-			return true
-		}
+	if x.group == pastaFoods && (r.Grain == "pasta" || r.Grain == "noodles") {
+		return true
+	}
+	if slices.ContainsFunc(r.Foods, func(f string) bool { return x.find(f, false) != "" }) {
+		return true
 	}
 	// Whole words: "egg" isn't in eggplant, nor "ham" in graham crackers.
-	for _, s := range append([]string{r.Name, r.Grain, r.Protein}, r.Foods...) {
-		if strings.Contains(" "+foodWords(s)+" ", " "+food+" ") {
-			return true
-		}
+	return x.group == nil && slices.ContainsFunc([]string{r.Name, r.Grain, r.Protein}, func(s string) bool { return x.find(s, false) != "" })
+}
+
+// IsOf: somebody who asks for this food would be served with the recipe. A
+// spoon of fish sauce makes no fish dish.
+func (r Recipe) IsOf(food string) bool {
+	if g := readFoodRule(food, DontUse).group; g == fishFoods || g == seafoodFoods {
+		r.Foods = slices.DeleteFunc(slices.Clone(r.Foods), derived.MatchString)
 	}
-	return false
+	return r.HasFood(food)
 }
 
 // FoodWords writes a food so that one and several look the same: lower case,

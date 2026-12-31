@@ -85,9 +85,11 @@ func (h *Handler) recipe(w http.ResponseWriter, r *http.Request, s *session) {
 			h.Log.Error("reading the weeks to plan a recipe", "err", err) // it can still be read and cooked
 		}
 	}
-	if p.Settings, err = h.Planner.Settings(r.Context()); err != nil {
-		h.Log.Error("reading settings", "err", err)
+	st, err := h.Planner.Settings(r.Context())
+	if h.noRecipe(w, err) {
+		return
 	}
+	p.Settings = &st
 	p.Recipe = &v
 	h.render(w, http.StatusOK, "recipe", p)
 }

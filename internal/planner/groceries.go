@@ -204,7 +204,14 @@ func (p *Planner) groceryList(ctx context.Context, week string, read readRecipe)
 	if err != nil {
 		return nil, err
 	}
-	return grocery.Build(start, meals, st.Never()...), nil
+	items := grocery.Build(start, meals, st.Never()...)
+	k := p.foodRules(st)
+	for i, it := range items {
+		if x := k.OnLabel(firstNonEmpty(it.Food, it.Title)); x != "" && it.Key != "check" {
+			items[i].HTML += "<p>" + html.EscapeString(x) + "</p>"
+		}
+	}
+	return items, nil
 }
 
 // expand adds a recipe, and any recipes it uses as ingredients.

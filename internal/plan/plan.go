@@ -49,7 +49,8 @@ func SlotIndex(key string) int {
 
 func (s Slot) Name() string { return DayNames[s.Day] + " " + s.Meal }
 
-// Settings are the household's wishes. All of them are soft.
+// Settings are the household's wishes. All of them are soft, except for the
+// foods that are kept out.
 type Settings struct {
 	Servings       int    `json:"servings"`        // per meal, for everyone together
 	WeeknightMin   int    `json:"weeknight_min"`   // minutes, on a weeknight that also cooks staples
@@ -63,10 +64,13 @@ type Settings struct {
 	NeverBuy       string `json:"never_buy"`       // foods the grocery list leaves out, comma separated
 	FewerItems     int    `json:"fewer_items"`     // how much a short grocery list counts: 0 = not, 3 = a lot
 	Versions       bool   `json:"versions"`        // have the model write simpler and premade versions after a draft
-	KeepOut        string `json:"keep_out"`        // foods no such version may bring in, comma separated
-	LunchAt        string `json:"lunch_at"`        // when they eat: what to start ahead counts back from it
-	DinnerAt       string `json:"dinner_at"`
-	ShopBy         string `json:"shop_by"` // on Saturday: nothing should have to be started earlier
+	// Foods, or groups of them, comma separated: see keepout.go.
+	Allergies string `json:"allergies"`  // never, and labels have to be read
+	KeepOut   string `json:"keep_out"`   // not used: never planned, suggested or brought in
+	PreferNot string `json:"prefer_not"` // allowed, but something else comes first
+	LunchAt   string `json:"lunch_at"`   // when they eat: what to start ahead counts back from it
+	DinnerAt  string `json:"dinner_at"`
+	ShopBy    string `json:"shop_by"` // on Saturday: nothing should have to be started earlier
 }
 
 func Defaults() Settings {
@@ -76,9 +80,6 @@ func Defaults() Settings {
 
 // Never lists the foods that are never put on the grocery list.
 func (s Settings) Never() []string { return split(s.NeverBuy) }
-
-// KeepOuts lists the foods a version of a recipe may not bring in.
-func (s Settings) KeepOuts() []string { return split(s.KeepOut) }
 
 // Check reports the first thing wrong with the settings.
 func (s Settings) Check() error {
@@ -176,11 +177,15 @@ type Problem struct {
 // Plan maps a slot to an index in Problem.Recipes; -1 is nothing.
 type Plan []int
 
+// never is more than anything else can cost.
+const never = 1e6
+
 type solver struct {
 	Problem
 	targets       []Target
 	prefer, avoid []string
 	solo          [][]float64 // what a recipe costs in a slot by itself
+	may           []int       // the recipes without anything that is kept out
 	open          []int       // slots to fill
 	pickCost      []float64   // what it costs not to follow the model there
 	basket        basket
@@ -218,6 +223,17 @@ func newSolver(p Problem) *solver {
 		s.solo = append(s.solo, row)
 		s.pickCost = append(s.pickCost, 8)
 	}
+	s.Picks = map[int]int{}
+	for i, r := range p.Picks {
+		if p.Recipes[r].Kept.Out() == "" {
+			s.Picks[i] = r
+		}
+	}
+	for r := range p.Recipes {
+		if p.Recipes[r].Kept.Out() == "" {
+			s.may = append(s.may, r)
+		}
+	}
 	s.basket = newBasket(p)
 	s.doubtPicks()
 	return s
@@ -248,6 +264,10 @@ func (s *solver) alone(sl Slot, r Recipe) float64 {
 		if r.Features[f] {
 			c += 6
 		}
+	}
+	c += 6 * float64(len(r.Kept.Rather()))
+	if r.Kept.Out() != "" {
+		c += never // for people who choose themselves: last, and with the reason
 	}
 	lunch, dinner := r.has("lunch"), r.has("dinner")
 	if sl.Meal == "lunch" && lunch {
@@ -359,8 +379,8 @@ func (s *solver) start(try int, rng *rand.Rand) Plan {
 	for _, i := range s.open {
 		if r, ok := s.Picks[i]; ok && try == 0 {
 			a[i] = r
-		} else if try > 1 && len(s.Recipes) > 0 {
-			a[i] = rng.Intn(len(s.Recipes))
+		} else if try > 1 && len(s.may) > 0 {
+			a[i] = s.may[rng.Intn(len(s.may))]
 		}
 	}
 	return a
@@ -374,15 +394,18 @@ func (s *solver) climb(a Plan) float64 {
 		found := false
 		for _, i := range s.open {
 			was := a[i]
-			for r := -1; r < len(s.Recipes); r++ {
+			try := func(r int) {
 				if r == was {
-					continue
+					return
 				}
 				a[i] = r
 				if c := s.cost(a); c < best {
-					i, r := i, r
 					best, found, apply = c, true, func() { a[i] = r }
 				}
+			}
+			try(-1)
+			for _, r := range s.may {
+				try(r)
 			}
 			a[i] = was
 		}
@@ -444,7 +467,7 @@ func Shortlist(p Problem, max int, always map[int]bool) []int {
 	var idx []int
 	score := make([]float64, len(p.Recipes))
 	for r := range p.Recipes {
-		if p.Recipes[r].Taste.Disliked && !always[r] {
+		if p.Recipes[r].Kept.Out() != "" || p.Recipes[r].Taste.Disliked && !always[r] {
 			continue
 		}
 		idx = append(idx, r)
