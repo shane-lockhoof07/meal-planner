@@ -152,6 +152,11 @@ func (p *Planner) Board(ctx context.Context, date string, now time.Time) (Board,
 	if err != nil {
 		return Board{}, err
 	}
+	var ids []string
+	for _, e := range w.all {
+		ids = append(ids, e.RecipeID)
+	}
+	p.readFresh(ctx, w.household, ids)
 	have, err := p.planned(ctx, w)
 	if err != nil {
 		return Board{}, err
@@ -167,11 +172,7 @@ func (p *Planner) Board(ctx context.Context, date string, now time.Time) (Board,
 	}
 	dinners := map[string]mealie.Entry{}
 	// The Saturday before too: its dinner can be Sunday's leftovers.
-	before, err := p.Mealie.Plan(ctx, w.token, w.date(-1), w.date(-1))
-	if err != nil {
-		return b, err
-	}
-	for _, e := range slices.Concat(before, w.all) {
+	for _, e := range slices.Concat(w.before, w.all) {
 		if e.Type == "dinner" && e.RecipeID != "" {
 			dinners[e.Date] = e
 		}
@@ -189,14 +190,14 @@ func (p *Planner) Board(ctx context.Context, date string, now time.Time) (Board,
 		if e.RecipeID == "" {
 			day, _ := time.Parse(dateOnly, e.Date)
 			if x, ok := dinners[day.AddDate(0, 0, -1).Format(dateOnly)]; ok && e.Type == "lunch" && e.Title == "Leftovers" {
-				if r, err := p.recipe(ctx, w.token, x.RecipeID, ""); err == nil {
+				if r, err := p.freshRecipe(ctx, w.household, x.RecipeID); err == nil {
 					m.From, m.Facts = &BoardFrom{x.Date, r.Name, r.ID}, perServing(r.Nutrition)
 				}
 			}
 			b.Meals = append(b.Meals, m)
 			continue
 		}
-		r, err := p.recipe(ctx, w.token, e.RecipeID, "")
+		r, err := p.freshRecipe(ctx, w.household, e.RecipeID)
 		if errors.Is(err, mealie.ErrNotFound) {
 			continue
 		}
@@ -249,7 +250,7 @@ func (p *Planner) weekSwaps(ctx context.Context, w *week) (map[string][]string, 
 		if json.Unmarshal(x.Body, &body) != nil || body.Now == nil {
 			continue
 		}
-		if r, err := p.recipe(ctx, w.token, x.RecipeID, ""); err != nil || recipePrint(r) != body.Recipe {
+		if r, err := p.freshRecipe(ctx, w.household, x.RecipeID); err != nil || recipePrint(r) != body.Recipe {
 			continue // the recipe has changed since: the swap no longer counts
 		}
 		for _, s := range body.Now.Swaps {

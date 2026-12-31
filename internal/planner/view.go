@@ -61,11 +61,23 @@ type WeekView struct {
 
 // View reads a week for the web page.
 func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
-	v := WeekView{Start: start}
 	w, err := p.readWeek(ctx, start)
 	if err != nil {
-		return v, err
+		return WeekView{Start: start}, err
 	}
+	return p.view(ctx, w)
+}
+
+func (p *Planner) view(ctx context.Context, w *week) (WeekView, error) {
+	start := w.start
+	v := WeekView{Start: start}
+	var ids []string
+	for i, e := range w.entries {
+		if _, main := w.byID[e.RecipeID]; !main || plan.Slots[i].Batch != "" {
+			ids = append(ids, e.RecipeID)
+		}
+	}
+	p.readFresh(ctx, w.household, ids)
 	now, err := p.planned(ctx, w)
 	if err != nil {
 		return v, err
@@ -147,7 +159,7 @@ func (p *Planner) View(ctx context.Context, start string) (WeekView, error) {
 		if d := int(day.Sub(w.day).Hours() / 24); d >= 1 && d <= 5 && v.Days[d].Lunch == nil {
 			m := &Meal{Kind: "note", Name: firstNonEmpty(e.Title, e.Text)}
 			if e.RecipeID != "" {
-				if r, err := p.recipe(ctx, w.token, e.RecipeID, ""); err == nil {
+				if r, err := p.freshRecipe(ctx, w.household, e.RecipeID); err == nil {
 					m = &Meal{Kind: "recipe", Name: r.Name, RecipeID: r.ID, Slug: r.Slug}
 				}
 			}
@@ -448,8 +460,11 @@ type ToStart struct {
 
 func (p *Planner) Today(ctx context.Context, now time.Time) (Today, error) {
 	t := Today{Dinner: "Nothing planned", Lunch: "Nothing planned", Tomorrow: "Nothing planned", CookAhead: []string{}, Prep: []ToStart{}}
-	this, next := schedule.ThisWeek(now), schedule.Week(now)
-	v, err := p.View(ctx, this)
+	weeks, err := p.readWeeks(ctx, schedule.ThisWeek(now), schedule.Week(now))
+	if err != nil {
+		return t, err
+	}
+	v, err := p.view(ctx, weeks[0])
 	if err != nil {
 		return t, err
 	}
@@ -468,7 +483,7 @@ func (p *Planner) Today(ctx context.Context, now time.Time) (Today, error) {
 	if d.CookAhead != nil {
 		t.CookAhead = d.CookAhead
 	}
-	n, err := p.View(ctx, next)
+	n, err := p.view(ctx, weeks[1])
 	if err != nil {
 		return t, err
 	}

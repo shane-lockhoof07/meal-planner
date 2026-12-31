@@ -10,7 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -146,21 +148,34 @@ func (c *Client) Recipe(ctx context.Context, token, id string) (Recipe, error) {
 
 // Recipes lists every recipe, without ingredients.
 func (c *Client) Recipes(ctx context.Context, token string) ([]Recipe, error) {
-	var out []Recipe
-	for page := 1; page <= 50; page++ {
+	read := func(page int) (items []Recipe, pages int, err error) {
 		var r struct {
 			Items      []Recipe `json:"items"`
 			TotalPages int      `json:"total_pages"`
 		}
-		if err := c.get(ctx, token, fmt.Sprintf("/api/recipes?page=%d&perPage=100&orderBy=name&orderDirection=asc", page), &r); err != nil {
-			return nil, err
-		}
-		out = append(out, r.Items...)
-		if page >= r.TotalPages {
-			break
-		}
+		err = c.get(ctx, token, fmt.Sprintf("/api/recipes?page=%d&perPage=100&orderBy=name&orderDirection=asc", page), &r)
+		return r.Items, r.TotalPages, err
 	}
-	return out, nil
+	out, n, err := read(1)
+	if err != nil || n < 2 {
+		return out, err
+	}
+	// The first page says how many there are: the others come a few at once.
+	pages, errs := make([][]Recipe, min(n, 50)-1), make([]error, min(n, 50)-1)
+	var wg sync.WaitGroup
+	turns := make(chan struct{}, 4)
+	for i := range pages {
+		turns <- struct{}{}
+		wg.Go(func() {
+			pages[i], _, errs[i] = read(i + 2)
+			<-turns
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return append(out, slices.Concat(pages...)...), nil
 }
 
 // entryBody is what Mealie takes: a recipe, or a title, never an empty id.

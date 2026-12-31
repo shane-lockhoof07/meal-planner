@@ -513,7 +513,7 @@ func password(ctx context.Context, p *planner.Planner, args []string) error {
 			return errors.New("they aren't the same; nothing was changed")
 		}
 	}
-	hash, err := web.HashPassword(pw)
+	hash, err := web.HashPassword(ctx, pw)
 	if err != nil {
 		return err
 	}

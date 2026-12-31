@@ -1,13 +1,15 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
-	"sync"
+	"time"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -29,17 +31,34 @@ const (
 
 var ErrBadHash = errors.New("unreadable password hash")
 
-// Each hash takes 64 MiB; at most two at once keeps a burst of sign-ins
-// inside the pod's memory limit (the rest wait their turn).
-var hashing = make(chan struct{}, 2)
+// ErrBusy: too many other passwords were being checked to get to this one.
+var ErrBusy = errors.New("too many sign-ins at once")
 
-func idKey(pw, salt []byte, t, m uint32, p uint8, n uint32) []byte {
-	hashing <- struct{}{}
-	defer func() { <-hashing }()
-	return argon2.IDKey(pw, salt, t, m, p, n)
+// Each hash takes 64 MiB, so they run one at a time to stay inside the pod's
+// memory limit. A hash already uses two threads, and the pod has one CPU: side
+// by side they'd be no faster.
+var (
+	hashing  = make(chan struct{}, 1)
+	hashWait = 15 * time.Second
+)
+
+// idKey is argon2.IDKey, in turn.
+func idKey(ctx context.Context, pw, salt []byte, t, m uint32, p uint8, n uint32) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, hashWait)
+	defer cancel()
+	select {
+	case hashing <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ErrBusy
+	}
+	defer func() {
+		runtime.GC() // or the next one starts beside this one's 64 MiB, now garbage
+		<-hashing
+	}()
+	return argon2.IDKey(pw, salt, t, m, p, n), nil
 }
 
-func HashPassword(pw string) (string, error) {
+func HashPassword(ctx context.Context, pw string) (string, error) {
 	if err := CheckNewPassword(pw); err != nil {
 		return "", err
 	}
@@ -47,7 +66,10 @@ func HashPassword(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key := idKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key, err := idKey(ctx, []byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	if err != nil {
+		return "", err
+	}
 	b64 := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key)), nil
@@ -64,8 +86,8 @@ func CheckNewPassword(pw string) error {
 	return nil
 }
 
-// VerifyPassword compares in constant time.
-func VerifyPassword(encoded, pw string) (bool, error) {
+// VerifyPassword compares in constant time. ErrBusy: pw wasn't checked.
+func VerifyPassword(ctx context.Context, encoded, pw string) (bool, error) {
 	if len(pw) > MaxPasswordLen {
 		return false, nil
 	}
@@ -89,16 +111,18 @@ func VerifyPassword(encoded, pw string) (bool, error) {
 	if err1 != nil || err2 != nil || len(want) == 0 {
 		return false, ErrBadHash
 	}
-	got := idKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	got, err := idKey(ctx, []byte(pw), salt, t, m, p, uint32(len(want)))
+	if err != nil {
+		return false, err
+	}
 	return subtle.ConstantTimeCompare(got, want) == 1, nil
 }
 
 // dummyHash is checked when the username is unknown, so a wrong username
-// takes as long as a wrong password.
-var dummyHash = sync.OnceValue(func() string {
-	h, err := HashPassword("not a real password, only for timing")
-	if err != nil {
-		panic(err)
-	}
-	return h
-})
+// takes as long as a wrong password. It's written out, or the first one after
+// a start would take twice as long; a test checks that it has the parameters
+// above.
+const (
+	dummyPassword = "not a real password, only for timing"
+	dummyHash     = "$argon2id$v=19$m=65536,t=3,p=2$hw0ME8WrFwvpGTOi/cnAuw$2eqOFpRS8sSNZxg+/WzQIMUN+icF8XwT3BKa2n0IVQo"
+)

@@ -66,6 +66,7 @@ type Planner struct {
 	drafting           sync.Mutex // one draft at a time; it may wait hours for the model
 	busy               sync.Mutex // one change to a plan or list at a time; a long list can take minutes
 	writing, accepting sync.Mutex // versions of recipes: one run, and one answer, at a time
+	fillMu             sync.Mutex // reading the recipes that aren't in cache
 	cacheMu            sync.Mutex
 	cache              map[string]cached
 }
