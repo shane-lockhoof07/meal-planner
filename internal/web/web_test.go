@@ -121,7 +121,7 @@ func setup(t *testing.T) *site {
 			t.Fatal(err)
 		}
 		if n == "Ann" {
-			hash, err := HashPassword(pw)
+			hash, err := HashPassword(ctx, pw)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -56,7 +56,7 @@ func Seed(ctx context.Context, p *planner.Planner, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	hash, err := web.HashPassword(Password)
+	hash, err := web.HashPassword(ctx, Password)
 	if err != nil {
 		return err
 	}

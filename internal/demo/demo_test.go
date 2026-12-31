@@ -51,7 +51,7 @@ func TestDemo(t *testing.T) {
 	}
 	if _, hash, err := st.PasswordHash(ctx, Name); err != nil {
 		t.Fatal(err)
-	} else if ok, err := web.VerifyPassword(hash, Password); err != nil || !ok {
+	} else if ok, err := web.VerifyPassword(ctx, hash, Password); err != nil || !ok {
 		t.Fatalf("the published password doesn't work: %v %v", ok, err)
 	}
 	this, next := schedule.ThisWeek(now), schedule.Week(now)

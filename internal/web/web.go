@@ -297,6 +297,8 @@ func headers(w http.ResponseWriter) {
 	hd.Set("X-Frame-Options", "DENY")
 }
 
+const busySigningIn = "Too many people are signing in at once. Try again in a moment."
+
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	headers(w)
 	if !sameOrigin(r) {
@@ -329,9 +331,14 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	known := err == nil && hash != ""
 	if !known {
-		hash = dummyHash() // same work whether or not the person exists
+		hash = dummyHash // same work whether or not the person exists
 	}
-	ok, verr := VerifyPassword(hash, r.PostForm.Get("password"))
+	ok, verr := VerifyPassword(r.Context(), hash, r.PostForm.Get("password"))
+	if errors.Is(verr, ErrBusy) {
+		w.Header().Set("Retry-After", "5")
+		fail(http.StatusServiceUnavailable, busySigningIn)
+		return
+	}
 	if verr != nil {
 		h.Log.Error("password hash unreadable", "person", p.ID)
 	}
@@ -672,7 +679,16 @@ func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
 		fail(http.StatusServiceUnavailable, "The planner is unavailable right now.")
 		return
 	}
-	if ok, err := VerifyPassword(hash, r.PostForm.Get("current")); err != nil || !ok {
+	busy := func() {
+		w.Header().Set("Retry-After", "5")
+		fail(http.StatusServiceUnavailable, busySigningIn)
+	}
+	ok, err := VerifyPassword(r.Context(), hash, r.PostForm.Get("current"))
+	if errors.Is(err, ErrBusy) {
+		busy()
+		return
+	}
+	if err != nil || !ok {
 		fail(http.StatusForbidden, "The current password is wrong.")
 		return
 	}
@@ -681,7 +697,11 @@ func (h *Handler) password(w http.ResponseWriter, r *http.Request, s *session) {
 		fail(http.StatusBadRequest, "The new passwords aren't the same.")
 		return
 	}
-	hash, err = HashPassword(pw)
+	hash, err = HashPassword(r.Context(), pw)
+	if errors.Is(err, ErrBusy) {
+		busy()
+		return
+	}
 	if err != nil {
 		fail(http.StatusBadRequest, "Not changed: "+err.Error()+".")
 		return
