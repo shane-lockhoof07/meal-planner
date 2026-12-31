@@ -73,7 +73,10 @@ func (p *Planner) mealieToken(ctx context.Context) (string, error) {
 func (p *Planner) known(id string) mealie.Recipe {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
-	return p.cache[id].recipe
+	if c, ok := p.cache[id]; ok {
+		return *c.recipe
+	}
+	return mealie.Recipe{}
 }
 
 func (p *Planner) forget(id string) {
@@ -152,11 +155,11 @@ func leadingNumber(s string) string {
 // is there now.
 func (p *Planner) PlanOptions(ctx context.Context, now time.Time) ([]PlanOption, error) {
 	var out []PlanOption
-	for _, week := range []string{schedule.ThisWeek(now), schedule.Week(now)} {
-		w, err := p.readWeek(ctx, week)
-		if err != nil {
-			return nil, err
-		}
+	weeks, err := p.readWeeks(ctx, schedule.ThisWeek(now), schedule.Week(now))
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range weeks {
 		have, err := p.planned(ctx, w)
 		if err != nil {
 			return nil, err
@@ -172,7 +175,7 @@ func (p *Planner) PlanOptions(ctx context.Context, now time.Time) ([]PlanOption,
 			} else if ok {
 				there = "now " + firstNonEmpty(e.Title, e.Text, "a note")
 			}
-			out = append(out, PlanOption{week, s.Key, day.Format("Mon Jan 2") + ", " + s.Meal + " (" + oneLine(there, 60) + ")"})
+			out = append(out, PlanOption{w.start, s.Key, day.Format("Mon Jan 2") + ", " + s.Meal + " (" + oneLine(there, 60) + ")"})
 		}
 	}
 	return out, nil

@@ -66,6 +66,14 @@ func (p *Planner) Meals(ctx context.Context, from, to string) ([]FeedMeal, error
 			dinner[e.Date] = e.RecipeID
 		}
 	}
+	h := &household{token: token, fresh: map[string]mealie.Recipe{}}
+	var ids []string
+	for _, e := range entries {
+		if e.Date >= from && (e.Type == "lunch" || e.Type == "dinner") {
+			ids = append(ids, e.RecipeID)
+		}
+	}
+	p.readFresh(ctx, h, ids)
 	out := []FeedMeal{}
 	for _, e := range entries {
 		if e.Date < from || e.Date > to || e.Type != "lunch" && e.Type != "dinner" {
@@ -82,7 +90,7 @@ func (p *Planner) Meals(ctx context.Context, from, to string) ([]FeedMeal, error
 		if m.RecipeID == "" {
 			continue
 		}
-		r, err := p.recipe(ctx, token, m.RecipeID, "")
+		r, err := p.freshRecipe(ctx, h, m.RecipeID)
 		if errors.Is(err, mealie.ErrNotFound) {
 			continue
 		}

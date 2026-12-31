@@ -132,12 +132,16 @@ func (p *Planner) TickPrep(ctx context.Context, now time.Time) error {
 	// Read again just before saying something: the meal may be another by now.
 	if now.Sub(p.prepRead) >= prepRefresh || now.Before(p.prepRead) || slices.ContainsFunc(p.prepTasks, due) {
 		var all []PrepTask
-		for _, week := range []string{schedule.ThisWeek(now), schedule.Week(now)} {
-			tasks, err := p.weekPreps(ctx, week, now.Location())
+		weeks, err := p.readWeeks(ctx, schedule.ThisWeek(now), schedule.Week(now))
+		if err != nil {
+			return err
+		}
+		for _, w := range weeks {
+			meals, err := p.planned(ctx, w)
 			if err != nil {
 				return err
 			}
-			all = append(all, tasks...)
+			all = append(all, w.tasks(meals, now.Location())...)
 		}
 		sync := now.Sub(p.prepRead) >= prepRefresh || now.Before(p.prepRead)
 		p.prepTasks = all
