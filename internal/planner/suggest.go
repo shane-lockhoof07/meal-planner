@@ -77,6 +77,7 @@ func (p *Planner) suggest(ctx context.Context, week string) error {
 		return nil
 	}
 	var posts []post
+	rules := p.foodRules(st)
 	for _, feed := range st.FeedList() {
 		found, err := readFeed(ctx, feed)
 		if err != nil {
@@ -94,7 +95,11 @@ func (p *Planner) suggest(ctx context.Context, week string) error {
 				}
 				continue
 			}
-			x.score = fit(st, plan.DescribeText(x.Title, plain(x.Summary)))
+			k := rules.Look(x.Title, []plan.Line{{Food: x.Title}, {Food: plain(x.Summary)}}, nil)
+			if k.Out() != "" {
+				continue // not on record: the rules may change
+			}
+			x.score = fit(st, plan.DescribeText(x.Title, plain(x.Summary))) - 4*len(k.Rather())
 			posts = append(posts, x)
 		}
 	}
@@ -165,7 +170,7 @@ func (p *Planner) try(ctx context.Context, token string, st plan.Settings, x pos
 		return false, err
 	}
 	d := plan.Describe(r)
-	if len(r.Ingredients) < 4 || !d.IsMain() || fit(st, d) < 0 {
+	if len(r.Ingredients) < 4 || !d.IsMain() || fit(st, d) < 0 || p.kept(ctx, token, st, r).Out() != "" {
 		if err := p.Mealie.DeleteRecipe(ctx, token, slug); err != nil && !errors.Is(err, mealie.ErrNotFound) {
 			return false, err
 		}

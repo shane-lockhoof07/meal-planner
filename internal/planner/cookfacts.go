@@ -250,7 +250,7 @@ func (c *cooking) facts(st plan.Settings, q string) []string {
 				out = append(out, d.text)
 			}
 		}
-		if (plan.Recipe{Foods: foods, Features: plan.DescribeText(strings.Join(foods, ", "), "").Features}).HasFood("fish") {
+		if (plan.Recipe{Foods: foods}).IsOf("seafood") {
 			out = append(out, fishFact)
 		}
 	}
@@ -259,24 +259,29 @@ func (c *cooking) facts(st plan.Settings, q string) []string {
 			out = append(out, r.text)
 		}
 	}
-	if say, _ := c.allergy(q); say != "" {
+	if say, _ := c.allergy(asked(st, []CookTurn{{You: true, Text: q}}, 0)); say != "" {
 		out = append(out, say)
 	}
 	// Where the changes are ready-made, those say it all.
 	if asksSwap.MatchString(q) && len(c.ready(st, q, "")) == 0 {
-		n := 0
+		n, keep := 0, c.rules(st, q)
 		for _, name := range swapNames {
 			key := " " + plan.FoodWords(name) + " "
 			if n == 3 || !strings.Contains(text, key) {
 				continue
 			}
 			text = strings.ReplaceAll(text, key, " | ")
-			var good []string
+			var good, later []string
 			for _, s := range swapFacts[name] {
-				if !keptOut(st, s.to) {
+				switch {
+				case keep.BlocksAny(s.to):
+				case slices.ContainsFunc(s.to, func(f string) bool { return keep.Rathers(f, "") }):
+					later = append(later, s.text)
+				default:
 					good = append(good, s.text)
 				}
 			}
+			good = append(good, later...)
 			if len(good) > 0 {
 				n++
 				out = append(out, fmt.Sprintf("Instead of %s: %s.", name, strings.Join(good, "; or ")))
@@ -284,13 +289,4 @@ func (c *cooking) facts(st plan.Settings, q string) []string {
 		}
 	}
 	return out
-}
-
-func keptOut(st plan.Settings, foods []string) bool {
-	for _, k := range st.KeepOuts() {
-		if (plan.Recipe{Foods: foods, Features: plan.DescribeText(strings.Join(foods, ", "), "").Features}).HasFood(k) {
-			return true
-		}
-	}
-	return false
 }

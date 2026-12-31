@@ -69,6 +69,8 @@ type Planner struct {
 	fillMu             sync.Mutex // reading the recipes that aren't in cache
 	cacheMu            sync.Mutex
 	cache              map[string]cached
+	rules              *plan.FoodRules // of rulesFor; see foodRules
+	rulesFor           string
 }
 
 // TopicContext and ConnectionContext bind sealed values to their rows.

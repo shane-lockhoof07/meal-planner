@@ -37,6 +37,9 @@ describes the behaviour the household relies on: read it before changing what th
 - **Privacy:** notifications carry only general words and counts, never dish names or
   requests, and those are not logged either. ntfy topics and tokens are stored encrypted.
 - **Targets are a guide, not allergy or medical advice.** Don't word anything as if it were.
+- **Foods that are kept out** (`plan/keepout.go`, groups in `plan/foods.go`) count wherever a food is
+  chosen or suggested: use `Kept` for a recipe and `FoodRules` for a food, never a check of your own.
+  Nothing may say that a recipe is safe for an allergy, and what couldn't be checked is said.
 - **Outside services fail.** Every call has a timeout and a clear message; a failed call
   never leaves half a plan or half a list.
 - **Migrations add, never rename or drop** what the running version uses.

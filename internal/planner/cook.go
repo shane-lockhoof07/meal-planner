@@ -79,7 +79,11 @@ type cooking struct {
 	recipe   mealie.Recipe
 	body     cookBody
 	outdated bool // the recipe has changed since it was swapped
-	noFacts  bool // an eval without them; see cookfacts.go
+	// What is in the recipes that it uses, by the line; see opens.
+	inside map[int][]plan.Line
+	unread map[int][]string
+
+	noFacts bool // an eval without them; see cookfacts.go
 }
 
 // PlannedMeal finds what to cook for lunch or dinner on a day.
@@ -151,6 +155,7 @@ func (p *Planner) readCooking(ctx context.Context, m CookMeal) (*cooking, error)
 		c.body.Now, c.body.Before, c.body.Recipe = nil, nil, recipePrint(c.recipe)
 		c.body.SavedID, c.body.SavedName = "", ""
 	}
+	p.opens(ctx, c)
 	return c, nil
 }
 
@@ -226,6 +231,9 @@ type CookView struct {
 	SaveAs       string // a name for a version of its own
 	SavedID      string
 	SavedName    string
+	Warn         []string // it has something that is kept out
+	Labels       string   // what goes with an allergy
+	Rather       []string
 }
 
 type CookLine struct {
@@ -244,6 +252,10 @@ type CookStep struct {
 // Cook reads a meal to cook.
 func (p *Planner) Cook(ctx context.Context, m CookMeal) (CookView, error) {
 	c, err := p.readCooking(ctx, m)
+	if err != nil {
+		return CookView{}, err
+	}
+	st, err := p.Settings(ctx)
 	if err != nil {
 		return CookView{}, err
 	}
@@ -279,6 +291,10 @@ func (p *Planner) Cook(ctx context.Context, m CookMeal) (CookView, error) {
 		}
 		v.Steps = append(v.Steps, x)
 	}
+	k := p.foodRules(st)
+	lines, unread := c.lines(t.Lines)
+	kept := k.Look(c.recipe.Name, lines, unread)
+	v.Warn, v.Labels, v.Rather = kept.Warnings(), kept.Labels(), c.ratherNot(k, kept)
 	return v, nil
 }
 
@@ -414,19 +430,4 @@ func (s Swap) Say() string {
 		return "no " + s.From
 	}
 	return s.To + " instead of " + s.From
-}
-
-// causes are the common causes of allergies that go by a food's name.
-var causes = []string{"nuts", "sesame", "fish", "shellfish", "egg", "dairy", "wheat", "soy"}
-
-// brings lists which of them a changed recipe has and the original doesn't.
-func brings(old, changed mealie.Recipe) []string {
-	var out []string
-	had, now := plan.Describe(old), plan.Describe(changed)
-	for _, f := range causes {
-		if now.HasFood(f) && !had.HasFood(f) {
-			out = append(out, f)
-		}
-	}
-	return out
 }

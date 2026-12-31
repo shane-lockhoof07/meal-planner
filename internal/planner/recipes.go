@@ -32,6 +32,7 @@ type RecipeCard struct {
 	ID, Name, Image string
 	Minutes         int
 	Main, New       bool
+	KeptOut         string // why it isn't planned by itself
 }
 
 // FindRecipes lists the recipes that have all the words of q in their name,
@@ -56,7 +57,7 @@ func (p *Planner) FindRecipes(ctx context.Context, q string) ([]RecipeCard, erro
 			continue
 		}
 		full := p.known(r.ID)
-		out = append(out, RecipeCard{ID: r.ID, Name: r.Name, Image: string(full.Image), Minutes: r.Minutes, Main: r.IsMain(), New: r.Suggested})
+		out = append(out, RecipeCard{ID: r.ID, Name: r.Name, Image: string(full.Image), Minutes: r.Minutes, Main: r.IsMain(), New: r.Suggested, KeptOut: r.Kept.Out()})
 	}
 	return out, nil
 }
@@ -96,6 +97,9 @@ type RecipeView struct {
 	Facts                                []string // per serving
 	Main, CanUndo                        bool
 	Plan                                 []PlanOption
+	Warn                                 []string // it has something that is kept out
+	Labels                               string   // what goes with an allergy
+	Rather                               []string
 }
 
 // PlanOption is a meal that a recipe can be planned for.
@@ -113,6 +117,12 @@ func (p *Planner) Recipe(ctx context.Context, id string) (RecipeView, error) {
 	}
 	d := plan.Describe(r)
 	v = RecipeView{ID: r.ID, Slug: r.Slug, Name: r.Name, Image: string(r.Image), About: plain(r.Description), Minutes: d.Minutes, Servings: r.Servings, Steps: cookSteps(r), Main: d.IsMain(), Facts: facts(r.Nutrition)}
+	st, err := p.Settings(ctx)
+	if err != nil {
+		return v, err // and not a page without its warnings
+	}
+	k := p.kept(ctx, token, st, r)
+	v.Warn, v.Labels, v.Rather = k.Warnings(), k.Labels(), ratherNot(k)
 	if u, err := url.Parse(r.Source); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
 		v.Source = u.String()
 	}

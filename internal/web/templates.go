@@ -21,7 +21,9 @@ type page struct {
 	Future, Drafting, Demo        bool
 	View                          *planner.WeekView
 	Best, Rest                    []planner.Choice
-	Settings                      plan.Settings
+	Settings                      *plan.Settings // nil = they can't be read
+	Rev                           string
+	Foods                         []foodMeans
 	MealieLink                    string
 
 	CanChange, Changing bool
@@ -185,10 +187,12 @@ const weekHTML = `{{define "body"}}
       {{if .Slot}}<a class="change" href="/week/{{$p.Week}}/{{.Slot}}">{{if eq .Kind "open"}}Choose{{else}}Change{{end}}</a>{{end}}
     </div>
     {{if .Versions}}<div class="about">{{range .Versions}}<a href="/version/{{.ID}}">Look at the {{.Kind}} version</a>{{end}}</div>{{end}}
+    {{range .Warn}}<div class="about over"><b>{{.}}</b></div>{{end}}
     {{range .Ahead}}<div class="about"><span class="start"><b>{{.When}}</b>: {{.What}}</span></div>{{end}}
-    {{if or .Minutes .Servings .Why}}<div class="about">
+    {{if or .Minutes .Servings .Why .Rather}}<div class="about">
       {{if .Minutes}}<span{{if .OverLimit}} class="over" title="Longer than your limit for this day"{{end}}>{{.Minutes}} min{{if .OverLimit}}, longer than usual{{end}}</span>{{end}}
       {{if .Servings}}<span>{{.Servings}}</span>{{end}}
+      {{range .Rather}}<span>has {{.}}</span>{{end}}
       {{if .Why}}<span class="why">{{.Why}}</span>{{end}}
     </div>{{end}}
   </div>
@@ -310,7 +314,7 @@ const choicesHTML = `{{define "body"}}
 <li><form method="post" action="/week/{{$p.Week}}/{{$p.Slot}}">
   <input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="recipe" value="{{.ID}}">
   <div><b>{{.Name}}</b>{{if .New}} <span class="tag">New</span>{{end}}
-    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .Disliked}}<span class="over">you didn't like it</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}{{if .Ahead}}<span>start it {{.Ahead}}</span>{{end}}</div></div>
+    <div class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .About}}<span>{{.About}}</span>{{end}}{{if .Disliked}}<span class="over">you didn't like it</span>{{end}}{{if .KeptOut}}<span class="over"><b>{{.KeptOut}}</b></span>{{end}}{{range .Rather}}<span>has {{.}}</span>{{end}}{{if .InWeek}}<span class="over">already in this week</span>{{end}}{{if .DaysAgo}}<span>eaten {{.DaysAgo}} days before</span>{{end}}{{if .Ahead}}<span>start it {{.Ahead}}</span>{{end}}</div></div>
   <button class="small" aria-label="Use {{.Name}}">Use</button>
 </form></li>
 {{else}}<li class="hint">No main courses in Mealie yet.</li>
@@ -325,6 +329,7 @@ const versionHTML = `{{define "body"}}
 <h1>{{.Name}}: {{.Kind}} version</h1>
 <section>
 <p>{{if .Meal}}For {{.Meal}}. {{end}}{{.Minutes}} min{{if .WasMin}} instead of {{.WasMin}}{{end}}{{if gt .Fewer 0}}, and {{.Fewer}} fewer thing{{if gt .Fewer 1}}s{{end}} to buy that week{{end}}.{{if .Cost}} About {{.Cost}} at your shop, instead of {{.CostWas}}.{{end}}</p>
+{{range .Warn}}<p class="error kept">{{.}}</p>{{end}}{{if .Labels}}<p class="notice">{{.Labels}}</p>{{end}}
 {{if .Brings}}<p class="over"><b>Not in the recipe, but in this version, going by the names: {{range $i, $b := .Brings}}{{if $i}}, {{end}}{{$b}}{{end}}.</b></p>{{end}}
 {{if eq .Kind "premade"}}<p class="hint">What is in a ready-made product differs by brand: read its label, for the ingredients and for the salt.</p>{{end}}
 <h2>What keeps the flavour</h2>
@@ -392,6 +397,7 @@ const cookHTML = `{{define "body"}}
 <section id="things">
 <h2>Ingredients</h2>
 {{if .Outdated}}<p class="notice">The recipe was changed since you swapped something, so this is the recipe again.</p>{{end}}
+{{range .Warn}}<p class="error kept">{{.}}</p>{{end}}{{if .Labels}}<p class="notice">{{.Labels}}</p>{{end}}{{if .Rather}}<p class="hint">{{range .Rather}}{{.}} {{end}}</p>{{end}}
 {{if .Swaps}}<div class="offer"><p><b>Changed for this time only</b></p>
 <ul>{{range .Swaps}}<li>{{.Say}}</li>{{end}}</ul>
 <div class="row"><form method="post" action="{{$.Cook.Here}}" data-live>{{template "cookform" $}}<button class="second small" name="do" value="undo">Undo the last change</button></form></div>
@@ -459,7 +465,7 @@ const recipesHTML = `{{define "body"}}
 {{if .Query}}<p class="hint">{{len .Cards}} found. <a href="/recipes">Show all</a></p>{{end}}
 <ul class="cards">
 {{range .Cards}}<li><a href="/recipe/{{.ID}}">{{if .Image}}<img src="/picture/{{.ID}}?v={{.Image}}" alt="" loading="lazy" width="320" height="200">{{else}}<span class="noimg" aria-hidden="true">🍽</span>{{end}}
-<b>{{.Name}}</b><span class="hint">{{if .Minutes}}{{.Minutes}} min{{end}}{{if .New}} <span class="tag">New</span>{{end}}</span></a></li>
+<b>{{.Name}}</b><span class="hint">{{if .Minutes}}{{.Minutes}} min{{end}}{{if .New}} <span class="tag">New</span>{{end}}{{if .KeptOut}} <span class="over">not planned: {{.KeptOut}}</span>{{end}}</span></a></li>
 {{end}}</ul>
 {{if and (not .Cards) (not .Error)}}<p>{{if .Query}}Nothing has all of those words.{{else}}There are no recipes yet.{{end}}</p>{{end}}
 <section>
@@ -479,6 +485,7 @@ const recipeHTML = `{{define "body"}}
 {{if .Image}}<img class="hero" src="/picture/{{.ID}}?v={{.Image}}&amp;large=1" alt="">{{end}}
 <h1>{{.Name}}</h1>
 <p class="about">{{if .Minutes}}<span>{{.Minutes}} min</span>{{end}}{{if .Servings}}<span>serves {{.Servings}}</span>{{end}}{{range .Facts}}<span>{{.}}</span>{{end}}{{if .Facts}}<span>per serving</span>{{end}}</p>
+{{range .Warn}}<p class="error kept">{{.}}</p>{{end}}{{if .Labels}}<p class="notice">{{.Labels}}</p>{{end}}{{if .Rather}}<p class="hint">{{range .Rather}}{{.}} {{end}}</p>{{end}}
 <section class="row">
 <form method="post" action="/cook/recipe/{{.ID}}" class="row"><input type="hidden" name="csrf" value="{{$p.CSRF}}"><input type="hidden" name="do" value="serves">
 <label>Cook it now, for <input type="number" name="serves" min="1" max="50" value="{{$p.Settings.Servings}}" required></label><button>Cook</button></form>
@@ -520,10 +527,10 @@ const editHTML = `{{define "body"}}
 {{end}}`
 
 const settingsHTML = `{{define "body"}}
-{{with .Settings}}
 <h1>Settings</h1>
+{{with .Settings}}
 <form method="post" action="/settings">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="rev" value="{{$.Rev}}">
 <section>
 <h2>Meals</h2>
 <div class="row">
@@ -545,14 +552,21 @@ const settingsHTML = `{{define "body"}}
 <label>Anything else the model should know <textarea name="note" rows="3" maxlength="600">{{.Note}}</textarea></label>
 </section>
 <section>
+<h2>Foods to keep out</h2>
+<label>Allergies: never planned or suggested, with a warning to read labels <input name="allergies" value="{{.Allergies}}" maxlength="400" placeholder="peanut, shellfish"></label>
+<label>Don't use: never planned or suggested <input name="keep_out" value="{{.KeepOut}}" maxlength="400" placeholder="tofu, mushroom"></label>
+<label>Prefer to avoid: still allowed, but other meals and swaps come first <input name="prefer_not" value="{{.PreferNot}}" maxlength="400" placeholder="gluten"></label>
+<p class="hint">Foods, or groups such as milk, gluten, egg, fish, shellfish, peanut, tree nut, soy, sesame, pork or meat, with a comma between them. You can still plan any recipe yourself.</p>
+{{if $.Foods}}<details open><summary>What these words cover</summary><ul>{{range $.Foods}}<li><b>{{.Word}}</b> ({{.How}}): {{.Means}}.</li>{{end}}</ul></details>{{end}}
+<p class="hint">The planner only goes by the names of ingredients, so it can miss something. It never makes a recipe safe for an allergy: read the labels.</p>
+</section>
+<section>
 <h2>Groceries</h2>
 <label>A short grocery list matters
   <select name="fewer_items">{{range $n, $l := levels}}<option value="{{$n}}"{{if eq $n $.Settings.FewerItems}} selected{{end}}>{{$l}}</option>{{end}}</select></label>
 <p class="hint">The more it matters, the more the plan favours meals that share ingredients over a wider choice.</p>
 <label>Never on the list <input name="never_buy" value="{{.NeverBuy}}" placeholder="salt, black pepper"></label>
 <label class="check"><input type="checkbox" name="versions" value="yes"{{if .Versions}} checked{{end}}> After a draft, have the model write simpler and premade versions to look at</label>
-<label>Foods to keep out of those versions <input name="keep_out" value="{{.KeepOut}}" placeholder="peanut, mushroom"></label>
-<p class="hint">This goes by the names of the ingredients, so it can miss something: a help in choosing, not allergy advice.</p>
 </section>
 <section>
 <h2>New recipes</h2>
@@ -618,7 +632,7 @@ h1 { font-size: 1.35rem; margin: .4rem 0; } h2 { font-size: 1.05rem; margin: 0 0
 .change { font-size: .9rem; padding: .2rem 0 .2rem .4rem; }
 .about { color: var(--dim); font-size: .85rem; display: flex; flex-wrap: wrap; gap: .1rem .8rem; }
 .meal .about { margin-left: 3.7rem; } .why { flex-basis: 100%; }
-.over { color: var(--warn); }
+.over { color: var(--warn); } .kept { margin: .5rem 0; }
 .tag { font-size: .75rem; font-weight: 600; color: var(--on); background: var(--accent); border-radius: 6px; padding: .05rem .4rem; }
 .ahead { font-size: .9rem; margin-bottom: .6rem; } .ahead summary { font-weight: 600; cursor: pointer; } .ahead ul { margin: .3rem 0; padding-left: 1.1rem; }
 .targets { list-style: none; padding: 0; margin: 0; } .targets li { padding: .15rem 0; }

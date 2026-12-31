@@ -291,11 +291,104 @@ func TestWeek(t *testing.T) {
 	}
 }
 
+// withRev opens the settings and puts their revision in a form, as the page does.
+func (b *browser) withRev(form url.Values) string {
+	b.s.t.Helper()
+	_, body, _ := b.do("GET", "/settings", nil)
+	m := regexp.MustCompile(`name="rev" value="([^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		b.s.t.Fatal("no revision in the form")
+	}
+	form.Set("rev", m[1])
+	return body
+}
+
+func TestSettingsAreNotSavedOverNewerOnes(t *testing.T) {
+	s, ctx := setup(t), context.Background()
+	b := s.signIn()
+	form := func(kv ...string) url.Values {
+		f := url.Values{"servings": {"3"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"0"}, "fewer_items": {"2"}, "lunch_at": {"12:00"}, "dinner_at": {"18:00"}, "shop_by": {"12:00"}}
+		for i := 0; i < len(kv); i += 2 {
+			f.Set(kv[i], kv[i+1])
+		}
+		return f
+	}
+	saved := func() plan.Settings {
+		st, err := s.h.Planner.Settings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	first, second := form("allergies", "peanut", "keep_out", "tofu", "prefer_not", "gluten"), form("note", "from a page that was open before")
+	b.withRev(first)
+	b.withRev(second)
+	if code, _, _ := b.do("POST", "/settings", first); code != http.StatusSeeOther {
+		t.Fatal(code)
+	}
+	code, body, _ := b.do("POST", "/settings", second)
+	if code != http.StatusConflict || !strings.Contains(body, "Not saved") || !strings.Contains(body, `name="allergies" value="peanut"`) {
+		t.Error(code, body)
+	}
+	// A page from before there was a revision, or one that lost it.
+	if code, _, _ := b.do("POST", "/settings", form()); code != http.StatusConflict {
+		t.Error(code)
+	}
+	if st := saved(); st.Allergies != "peanut" || st.KeepOut != "tofu" || st.PreferNot != "gluten" || st.Note != "" {
+		t.Errorf("%+v", st)
+	}
+	// What an older version of the planner saves counts as a change too.
+	b.withRev(second)
+	if err := s.h.Store.SaveSettings(ctx, map[string]any{"servings": 2, "keep_out": "mushroom, peanut"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := b.do("POST", "/settings", second); code != http.StatusConflict || saved().KeepOut != "mushroom, peanut" {
+		t.Error(code, saved())
+	}
+	body = b.withRev(form())
+	for _, want := range []string{`name="keep_out" value="mushroom, peanut"`, "<b>peanut</b> (don&#39;t use): peanuts, and what is made with them", "<b>mushroom</b> (don&#39;t use): any mushroom"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %s in %s", want, body)
+		}
+	}
+	// What is wrong stays in the form, with the revision it was made from.
+	bad := form("allergies", "milk", "servings", "99")
+	b.withRev(bad)
+	if code, body, _ := b.do("POST", "/settings", bad); code != http.StatusBadRequest || !strings.Contains(body, `value="milk"`) || !strings.Contains(body, bad.Get("rev")) {
+		t.Error(code)
+	}
+}
+
+func TestNoFormForSettingsThatCannotBeRead(t *testing.T) {
+	s, ctx := setup(t), context.Background()
+	b := s.signIn()
+	b.withRev(url.Values{})
+	if err := s.h.Store.SaveSettings(ctx, map[string]any{"allergies": "peanut", "servings": "not a number"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what string, want, code int, body string) {
+		t.Helper()
+		if code != want || strings.Contains(body, `action="/settings"`) || strings.Contains(body, `name="servings"`) || !strings.Contains(body, "The settings can&#39;t be read right now") {
+			t.Errorf("%s: %d %s", what, code, body)
+		}
+	}
+	code, body, _ := b.do("GET", "/settings", nil)
+	check("the page", http.StatusServiceUnavailable, code, body)
+	code, body, _ = b.do("POST", "/settings/password", url.Values{"current": {"wrong wrong wrong"}, "new": {"another long one"}, "again": {"another long one"}})
+	check("a wrong password", http.StatusForbidden, code, body)
+	if !strings.Contains(body, "The current password is wrong.") {
+		t.Error(body)
+	}
+	code, body, _ = b.do("POST", "/settings", url.Values{"servings": {"3"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"0"}, "fewer_items": {"2"}, "lunch_at": {"12:00"}, "dinner_at": {"18:00"}, "shop_by": {"12:00"}, "rev": {"none"}})
+	check("saving", http.StatusServiceUnavailable, code, body)
+}
+
 func TestSettingsAndPassword(t *testing.T) {
 	s := setup(t)
 	b, other := s.signIn(), s.signIn()
 	form := url.Values{"servings": {"4"}, "weeknight_min": {"45"}, "reheat_min": {"30"}, "max_suggestions": {"1"}, "fewer_items": {"3"}, "never_buy": {"salt, sumac"}, "lunch_at": {"11:30"}, "dinner_at": {"18:00"}, "shop_by": {"12:00"},
 		"targets": {"fish>=2 dinners"}, "feeds": {"https://a.example/feed/\r\nhttps://b.example/feed/"}}
+	b.withRev(form)
 	if code, _, _ := b.do("POST", "/settings", form); code != http.StatusSeeOther {
 		t.Fatal(code)
 	}

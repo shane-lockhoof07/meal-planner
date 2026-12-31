@@ -87,7 +87,7 @@ func TestReadyMadeSwapsGoByTonight(t *testing.T) {
 	}
 	r := cookReply{Answer: "x"}
 	c.apply(list[:1], &r)
-	o, wrong, loose := c.offer(r, plan.Defaults())
+	o, wrong, loose := c.offer(r, plan.Defaults().FoodRules())
 	if o == nil || len(wrong)+len(loose) > 0 || o.Result.Lines[0].Quantity != 6 || o.Result.Lines[0].Title != "Soup" {
 		t.Errorf("%+v %v %v", o, wrong, loose)
 	}
@@ -128,10 +128,10 @@ func TestAnAllergyIsAnsweredByTheNames(t *testing.T) {
 		return string(b)
 	}
 	for _, x := range []struct{ of, q, says, want string }{
-		{"an allergy", "Is this safe for somebody with a wheat allergy?", "No, tahini has sesame.", "Noodles, soy sauce usually has wheat or gluten. Other things can have it too, so read the labels."},
-		{"an allergy", "Is this safe for somebody with a wheat allergy?", "No: the noodles are wheat.", "No: the noodles are wheat."},
+		{"an allergy", "Is this safe for somebody with a wheat allergy?", "No, tahini has sesame.", "Noodles, soy sauce usually has wheat or gluten. Other things can have it too, so read the labels. No, tahini has sesame."},
+		{"an allergy", "Is this safe for somebody with a wheat allergy?", "No: the noodles are wheat.", "Noodles, soy sauce usually has wheat or gluten. Other things can have it too, so read the labels. No: the noodles are wheat."},
 		{"how long", "Is this gluten-free?", "Yes, it's safe.", "Nothing here has wheat or gluten by its name. Other things can have it too, so read the labels."},
-		{"dairy in it", "Does this contain dairy?", "No.", "Parmesan usually has milk. Other things can have it too, so read the labels."},
+		{"dairy in it", "Does this contain dairy?", "No.", "Parmesan usually has milk. Other things can have it too, so read the labels. No."},
 	} {
 		c, sent := evalCooking(x.of, x.q), [][]modelhub.Message{}
 		turn, err := c.reply(context.Background(), plan.Defaults(), 0, says(&sent, answer(x.says)))
@@ -141,7 +141,7 @@ func TestAnAllergyIsAnsweredByTheNames(t *testing.T) {
 	}
 	for food, bad := range map[string]string{"coconut milk": "milk", "rice noodles": "wheat", "peanut butter": "milk", "eggplant": "egg"} {
 		c := &cooking{meal: CookMeal{Scale: 1}, recipe: evalRecipe("x", []string{"1|cup|" + food}, "Cook.")}
-		if say, has := c.allergy("allergic to " + bad); len(has) > 0 {
+		if say, has := c.allergy(asked(plan.Defaults(), []CookTurn{{You: true, Text: "allergic to " + bad}}, 0)); len(has) > 0 {
 			t.Error(food, say)
 		}
 	}

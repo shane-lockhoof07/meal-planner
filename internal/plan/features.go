@@ -27,6 +27,8 @@ type Recipe struct {
 	Of             string   // the recipe this is a version of; "" = none
 	Prep           []Prep   // what to start ahead, in the recipe's order
 	Taste          Taste    // what they said about it
+	Lines          []Line   // the ingredients, for what is kept out
+	Kept           Kept     // what the household's rules say of them
 }
 
 // Dish is the same for a recipe and its versions: eating the one is eating
@@ -101,6 +103,7 @@ func Describe(r mealie.Recipe) Recipe {
 	for _, l := range append(append([]mealie.Organizer{}, r.Categories...), r.Tags...) {
 		out.Labels = append(out.Labels, strings.ToLower(strings.TrimSpace(l.Name)))
 	}
+	out.Lines = LinesOf(r)
 	for _, in := range r.Ingredients {
 		name := ""
 		if in.Food != nil {
@@ -129,6 +132,28 @@ func Describe(r mealie.Recipe) Recipe {
 		lines = append(lines, firstOf(in.Display, in.OriginalText, in.Note))
 	}
 	out.Prep = ReadPrep(steps, lines)
+	return out
+}
+
+// LinesOf lists a recipe's ingredients as they're written.
+func LinesOf(r mealie.Recipe) []Line {
+	var out []Line
+	for _, in := range r.Ingredients {
+		var l Line
+		if in.Food != nil {
+			l.Food, l.Note = strings.TrimSpace(mealie.Unmarked(in.Food.Name)), strings.TrimSpace(in.Note)
+		}
+		if l.Food == "" {
+			l.Food = firstOf(mealie.Unmarked(in.Display), mealie.Unmarked(in.OriginalText), mealie.Unmarked(in.Note))
+			l.Note = ""
+		}
+		if in.Referenced != nil {
+			l.Recipe = in.Referenced.ID
+		}
+		if l.Food != "" || l.Recipe != "" {
+			out = append(out, l)
+		}
+	}
 	return out
 }
 

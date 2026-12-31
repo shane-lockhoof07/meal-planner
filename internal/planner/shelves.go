@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	"meal-planner/internal/grocery"
 	"meal-planner/internal/kroger"
 	"meal-planner/internal/mealie"
+	"meal-planner/internal/plan"
 	"meal-planner/internal/store"
 )
 
@@ -31,6 +33,7 @@ type shelves struct {
 	known map[string]store.ShelfFind
 	until time.Time
 	down  bool // it failed: go by what is known
+	keep  *plan.FoodRules
 }
 
 // SplitKey reads the client ID and secret as they are stored together.
@@ -69,7 +72,24 @@ func (p *Planner) shelves(ctx context.Context) (*shelves, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &shelves{p: p, shop: shop, api: api, known: known, until: time.Now().Add(shelfWait)}, nil
+	st, err := p.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &shelves{keep: p.foodRules(st), p: p, shop: shop, api: api, known: known, until: time.Now().Add(shelfWait)}, nil
+}
+
+// suits leaves out products that bring in something that is kept out, by their
+// names, and those with what they'd rather avoid if there are others.
+func (s *shelves) suits(food string, all []kroger.Product) []kroger.Product {
+	out := all
+	if s.keep.Blocks(food, "") == nil {
+		out = slices.DeleteFunc(slices.Clone(all), func(x kroger.Product) bool { return s.keep.Blocks(x.Name, "") != nil })
+	}
+	if better := slices.DeleteFunc(slices.Clone(out), func(x kroger.Product) bool { return s.keep.Rathers(x.Name, "") }); len(better) > 0 {
+		return better
+	}
+	return out
 }
 
 // find is what the shop has for a food, the best buy for what is needed.
@@ -98,7 +118,7 @@ func (s *shelves) find(ctx context.Context, food, aisle string, need grocery.Nee
 		had = len(fitting) > 0
 	}
 	if had && time.Since(old.LookedAt) < priceLife || s.down {
-		return grocery.Cheapest(need, fitting)
+		return grocery.Cheapest(need, s.suits(food, fitting))
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.until)
 	defer cancel()
@@ -108,7 +128,7 @@ func (s *shelves) find(ctx context.Context, food, aisle string, need grocery.Nee
 		if err != nil {
 			s.down = true // one that fails won't be the last
 			s.p.Log.Warn("asking the shop for aisles and prices; going on without", "err", err)
-			return grocery.Cheapest(need, fitting)
+			return grocery.Cheapest(need, s.suits(food, fitting))
 		}
 		if now = append(now, grocery.Fitting(n, aisle, all)...); len(now) > 0 {
 			break
@@ -122,7 +142,7 @@ func (s *shelves) find(ctx context.Context, food, aisle string, need grocery.Nee
 	if err != nil {
 		s.p.Log.Warn("remembering what the shop has", "err", err)
 	}
-	return grocery.Cheapest(need, now)
+	return grocery.Cheapest(need, s.suits(food, now))
 }
 
 // shelve adds aisles and prices to a list and puts it in the order of a walk

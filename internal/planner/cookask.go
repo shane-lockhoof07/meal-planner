@@ -107,8 +107,21 @@ func (c *cooking) describe(st plan.Settings) string {
 	if len(t.Swaps) > 0 {
 		fmt.Fprintf(&b, "\nAlready changed tonight, and in the recipe above: %s.\n", oneLine(swapList(t.Swaps), 400))
 	}
-	if x := st.KeepOuts(); len(x) > 0 {
-		fmt.Fprintf(&b, "\nThe household keeps out: %s. Never suggest those.\n", oneLine(strings.Join(x, ", "), 300))
+	for i, l := range t.Lines {
+		var in []string
+		if c.own(l) != nil {
+			for _, x := range c.inside[l.From] {
+				if x.Via != "" {
+					in = append(in, x.Food)
+				}
+			}
+		}
+		if len(in) > 0 {
+			fmt.Fprintf(&b, "\nIngredient %d is a recipe of its own, with: %s.\n", i+1, oneLine(strings.Join(in, ", "), 300))
+		}
+	}
+	if x := c.rules(st, "").ForModel(); x != "" {
+		b.WriteString("\n" + x + "\n")
 	}
 	return b.String()
 }
@@ -313,41 +326,65 @@ func (p *Planner) answerCook(ctx context.Context, m CookMeal, step int, chat cha
 // it says into a turn of the conversation.
 func (c *cooking) reply(ctx context.Context, st plan.Settings, step int, chat chatFunc) (CookTurn, error) {
 	msgs := c.messages(st, step)
-	asked := len(msgs)
+	start := len(msgs)
 	var list []ready
-	var question, allergy string
-	var has []string
+	allergy := ""
+	keep := c.rules(st, "")
 	if n := len(c.body.Chat); n > 0 {
-		question = c.body.Chat[n-1].Text
 		list = c.readyNow(st, c.body.Chat, n-1)
 		if !c.noFacts {
-			allergy, has = c.allergy(question)
+			allergy, _ = c.allergy(asked(st, c.body.Chat, n-1))
 		}
 	}
 	var turn CookTurn
 	nudged := false
+	// What is looked up about an allergy doesn't need the model.
+	fail := func(err error) (CookTurn, error) {
+		if turn.Text == "" && allergy != "" {
+			turn.Text = allergy
+		}
+		if turn.Text != "" {
+			return turn, nil // the answer in words is good
+		}
+		return turn, err
+	}
 	for try := 1; ; try++ {
 		text, err := chat(ctx, msgs, cookFormat(list))
 		if err != nil {
-			if turn.Text != "" {
-				return turn, nil // the answer in words is good
-			}
-			return turn, err
+			return fail(err)
 		}
 		var r cookReply
 		if json.Unmarshal([]byte(text), &r) != nil || strings.TrimSpace(r.Answer) == "" {
 			if try == cookTries {
-				if turn.Text != "" {
-					return turn, nil
-				}
-				return turn, errors.New("the model's answer isn't usable")
+				return fail(errors.New("the model's answer isn't usable"))
 			}
 			continue
 		}
 		turn = CookTurn{Text: oneLine(plain(r.Answer), 900)}
-		// An allergy isn't left to the model: what has it by its name is said.
-		if allergy != "" && (len(has) == 0 || !slices.ContainsFunc(has, func(f string) bool { return mentions(r.Answer, f, nil) })) {
-			turn.Text = allergy
+		// Nor may it bring up what the household keeps out.
+		if bad := c.speaksOf(keep, turn.Text); len(bad) > 0 {
+			if try < cookTries {
+				turn.Text = ""
+				var fix []string
+				for _, x := range bad {
+					fix = append(fix, fmt.Sprintf("your answer speaks of %s, and %s is kept out: suggest something else", x.Food, x.Word))
+				}
+				msgs = append(msgs[:start:start], modelhub.Message{Role: "assistant", Content: text},
+					modelhub.Message{Role: "user", Content: "Not usable yet. Fix this and give the complete answer again:\n- " + strings.Join(fix, "\n- ")})
+				continue
+			}
+			for _, x := range bad {
+				if x.Strength == plan.Allergy {
+					turn.Text += fmt.Sprintf(" But don't use %s: that has %s, which is an allergy here.", x.Food, x.Word)
+				} else {
+					turn.Text += fmt.Sprintf(" But %s is something you don't use.", x.Food)
+				}
+			}
+		}
+		// An allergy isn't left to the model: what has it by its name comes
+		// first, and the model doesn't get to call it safe after that.
+		if allergy != "" {
+			turn.Text = strings.TrimSpace(allergy + " " + withoutClaims(turn.Text))
 		}
 		// Nor does it get to call a food free of something without a label read.
 		if callsFree.MatchString(turn.Text) && !strings.Contains(strings.ToLower(turn.Text), "label") {
@@ -362,11 +399,11 @@ func (c *cooking) reply(ctx context.Context, st plan.Settings, step int, chat ch
 				return turn, nil
 			}
 			nudged = true
-			msgs = append(msgs[:asked:asked], modelhub.Message{Role: "assistant", Content: text},
+			msgs = append(msgs[:start:start], modelhub.Message{Role: "assistant", Content: text},
 				modelhub.Message{Role: "user", Content: "\"apply\" is empty. If they need one of the ready-made changes, give the complete answer again with its letter. If they don't, give the same answer again."})
 			continue
 		}
-		offer, wrong, loose := c.offer(r, st)
+		offer, wrong, loose := c.offer(r, keep)
 		if len(wrong) == 0 && (len(loose) == 0 || len(ours) > 0 || try == cookTries) {
 			turn.Offer = offer
 			return turn, nil
@@ -375,7 +412,7 @@ func (c *cooking) reply(ctx context.Context, st plan.Settings, step int, chat ch
 			turn.Text += " (I couldn't work that into the recipe, so its text stays as it is.)"
 			return turn, nil
 		}
-		msgs = append(msgs[:asked:asked], modelhub.Message{Role: "assistant", Content: text},
+		msgs = append(msgs[:start:start], modelhub.Message{Role: "assistant", Content: text},
 			modelhub.Message{Role: "user", Content: "Not usable yet. Fix this and give the complete answer again:\n- " + strings.Join(append(wrong, loose...), "\n- ")})
 	}
 }
@@ -383,7 +420,7 @@ func (c *cooking) reply(ctx context.Context, st plan.Settings, step int, chat ch
 // offer works the model's changes into the recipe. wrong: it can't be used.
 // loose: the steps still speak of a food that is gone; where the model leaves
 // that, a remark in the step says what to use.
-func (c *cooking) offer(r cookReply, st plan.Settings) (o *CookOffer, wrong, loose []string) {
+func (c *cooking) offer(r cookReply, keep *plan.FoodRules) (o *CookOffer, wrong, loose []string) {
 	bad := func(f string, a ...any) { wrong = append(wrong, fmt.Sprintf(f, a...)) }
 	now := c.now()
 	t := &tonight{Lines: slices.Clone(now.Lines), Steps: slices.Clone(now.Steps), Swaps: slices.Clone(now.Swaps)}
@@ -442,10 +479,8 @@ func (c *cooking) offer(r cookReply, st plan.Settings) (o *CookOffer, wrong, loo
 				bad("name the food")
 				continue
 			}
-			for _, k := range st.KeepOuts() {
-				if (plan.Recipe{Foods: []string{strings.ToLower(l.Food)}}).HasFood(k) {
-					bad("%s has %s, which the household keeps out", l.Food, k)
-				}
+			if x := keep.Refused(l.Food, l.Note); x != "" {
+				bad("%s", x)
 			}
 			s.To = l.Food
 			if x.Action == "add" {
@@ -521,8 +556,9 @@ func (c *cooking) offer(r cookReply, st plan.Settings) (o *CookOffer, wrong, loo
 		}
 		t.Swaps = append(t.Swaps, s)
 	}
-	rw := Rewrite{Lines: t.Lines}
-	return &CookOffer{Swaps: made, Brings: brings(c.recipe, rw.asRecipe(c.recipe)), State: "offered", Result: t, From: now.print()}, nil, loose
+	old, _ := c.lines((&cooking{recipe: c.recipe}).now().Lines)
+	changed, _ := c.lines(t.Lines)
+	return &CookOffer{Swaps: made, Brings: plan.Brings(old, changed), State: "offered", Result: t, From: now.print()}, nil, loose
 }
 
 func (c *cooking) title(l VersionLine) string {

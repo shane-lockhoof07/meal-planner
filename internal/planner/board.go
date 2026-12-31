@@ -45,7 +45,8 @@ type BoardMeal struct {
 	New      bool           `json:"new,omitempty"`
 	Why      string         `json:"why,omitempty"`
 	Ahead    []BoardAhead   `json:"ahead,omitempty"`
-	Swaps    []string       `json:"swaps,omitempty"` // for this time only
+	Swaps    []string       `json:"swaps,omitempty"`    // for this time only
+	Warnings []string       `json:"warnings,omitempty"` // it has something that is kept out
 	// Of leftovers: the dinner they come from.
 	From *BoardFrom `json:"from,omitempty"`
 	// Of a meal whose day has come: where to send what people thought of it.
@@ -82,6 +83,7 @@ type BoardRecipe struct {
 	Steps    []BoardText    `json:"steps"`
 	Notes    []BoardText    `json:"notes,omitempty"`
 	Swaps    []string       `json:"swaps,omitempty"`
+	Warnings []string       `json:"warnings,omitempty"`
 }
 
 type BoardText struct {
@@ -206,6 +208,7 @@ func (p *Planner) Board(ctx context.Context, date string, now time.Time) (Board,
 		}
 		m.Name, m.RecipeID, m.Minutes, m.Serves = r.Name, r.ID, plan.Describe(r).Minutes, servings(e.RecipeScale, r.Servings)
 		m.Picture, m.Large, m.Facts = p.PicturePath(r, false), p.PicturePath(r, true), perServing(r.Nutrition)
+		m.Warnings = p.kept(ctx, w.token, w.settings, r).Warnings()
 		m.Swaps = swaps[e.Date+"/"+e.Type+"/"+r.ID]
 		m.Feedback, m.Last = feedbackOn(w.said, e.Date, e.Type, r.ID)
 		if e.Date <= now.Format(dateOnly) {
@@ -287,7 +290,10 @@ func (p *Planner) BoardRecipe(ctx context.Context, id, date, meal string) (Board
 		return out, err
 	}
 	out = BoardRecipe{ID: r.ID, Name: r.Name, About: plain(r.Description), Picture: p.PicturePath(r, false), Large: p.PicturePath(r, true), Minutes: plan.Describe(r).Minutes,
-		PrepTime: r.PrepTime, CookTime: r.PerformTime, Serves: v.Serves, Facts: perServing(r.Nutrition), Lines: []BoardText{}, Steps: []BoardText{}}
+		PrepTime: r.PrepTime, CookTime: r.PerformTime, Serves: v.Serves, Facts: perServing(r.Nutrition), Lines: []BoardText{}, Steps: []BoardText{}, Warnings: v.Warn}
+	if v.Labels != "" {
+		out.Warnings = append(slices.Clone(out.Warnings), v.Labels)
+	}
 	for _, l := range v.Lines {
 		out.Lines = append(out.Lines, BoardText{l.Title, l.Text})
 	}

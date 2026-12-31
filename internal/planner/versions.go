@@ -275,8 +275,8 @@ func (j versionJob) prompt() string {
 	}
 	fmt.Fprintf(&b, "\nThe household buys these anyway this week: %s.\n", firstNonEmpty(oneLine(strings.Join(others, ", "), 900), "nothing yet"))
 	b.WriteString("At home there are also oils, common dried spices, flour, sugar, and small amounts of common condiments such as soy sauce, mustard, vinegar and honey.\n")
-	if x := j.settings.KeepOuts(); len(x) > 0 {
-		fmt.Fprintf(&b, "Keep out: %s.\n", oneLine(strings.Join(x, ", "), 300))
+	if x := j.settings.FoodRules().ForModel(); x != "" {
+		b.WriteString(x + "\n")
 	}
 	if x := oneLine(j.settings.Avoid, 200); x != "" {
 		fmt.Fprintf(&b, "Avoids: %s.\n", strings.ReplaceAll(x, "_", " "))
@@ -477,7 +477,7 @@ func (j versionJob) check(v Rewrite) []string {
 	steps := " " + plan.FoodWords(strings.Join(v.Steps, " ")) + " "
 	had := plan.Describe(j.recipe)
 	now := plan.Describe(v.asRecipe(j.recipe))
-	used := map[int]bool{}
+	used, keep := map[int]bool{}, j.settings.FoodRules()
 	for _, l := range v.Lines {
 		if l.Food == "" || l.Quantity < 0 || l.Quantity > 5000 {
 			say("every ingredient needs a name and a sensible amount")
@@ -490,10 +490,8 @@ func (j versionJob) check(v Rewrite) []string {
 			used[l.From] = true
 			continue
 		}
-		for _, k := range j.settings.KeepOuts() {
-			if (plan.Recipe{Foods: []string{strings.ToLower(l.Food)}}).HasFood(k) {
-				say("%s has %s, which the household keeps out", l.Food, k)
-			}
+		if x := keep.Refused(l.Food, l.Note); x != "" {
+			say("%s", x)
 		}
 		if n := len(slices.DeleteFunc(slices.Clone(v.Lines), func(o VersionLine) bool { return !grocery.SameFood(o.Food, l.Food) })); n > 1 {
 			say("%s is in the ingredients %d times; make it one line", l.Food, n)
@@ -759,8 +757,10 @@ type VersionView struct {
 	Swaps              []Swap
 	Fewer              int      // things less to buy that week
 	Brings             []string // common causes of trouble the recipe didn't have
-	Stale              bool     // the recipe or the plan has changed since
-	Cost, CostWas      string   // "" = not known
+	Warn               []string // it has something that is kept out
+	Labels             string
+	Stale              bool   // the recipe or the plan has changed since
+	Cost, CostWas      string // "" = not known
 }
 
 // LineView is an ingredient; Changed: it isn't in the other one.
@@ -807,7 +807,12 @@ func (p *Planner) Version(ctx context.Context, id int64) (VersionView, error) {
 	for _, s := range r.Instructions {
 		out.StepsBefore = append(out.StepsBefore, plain(s.Text))
 	}
-	out.Brings = brings(r, rw.asRecipe(r))
+	now := rw.asRecipe(r)
+	old, _ := p.openLines(ctx, w.token, plan.LinesOf(r))
+	lines, unread := p.openLines(ctx, w.token, plan.LinesOf(now))
+	out.Brings = plan.Brings(old, lines)
+	k := p.foodRules(w.settings).Look(r.Name, lines, unread)
+	out.Warn, out.Labels = k.Warnings(), k.Labels()
 	return out, nil
 }
 
